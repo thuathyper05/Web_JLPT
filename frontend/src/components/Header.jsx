@@ -20,7 +20,7 @@ import {
   Volume2,
   BookOpen,
   Flame,
-  Sprout,
+  Gamepad2,
   CheckCheck,
   Bookmark,
   Award,
@@ -103,14 +103,14 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
     },
     {
       id: 2,
-      title: 'Vườn Zen Bonsai cần tưới nước',
-      message: 'Cây Bonsai của bạn cần tưới nước hôm nay để duy trì độ ẩm 100% và phát triển xanh tốt.',
+      title: 'Khu Trò Chơi Tiếng Nhật đã sẵn sàng',
+      message: 'Thử sức Nối từ, Phản xạ Kanji 60s, Đoán nghĩa nhanh và Ghép chữ Kana để ghi điểm kỷ lục!',
       time: '1 giờ trước',
       read: false,
-      tab: 'garden',
-      type: 'garden',
-      icon: Sprout,
-      color: 'text-emerald-600 bg-emerald-50 border-emerald-200'
+      tab: 'games',
+      type: 'game',
+      icon: Gamepad2,
+      color: 'text-pink-600 bg-pink-50 border-pink-200'
     },
     {
       id: 3,
@@ -146,40 +146,88 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
     { id: 'N1', title: 'Cấp độ N1', badge: 'Thượng cấp', status: 'ready', desc: 'Học thuật & Đỉnh cao tiếng Nhật' },
   ];
 
-  // Popular search recommendations across N5 - N1
-  const popularTopics = [
-    { label: '50 Động từ hay gặp', query: 'tabemasu', level: 'N5' },
-    { label: 'Trường học & Học tập', query: 'gakkou', level: 'N5' },
-    { label: 'Thời tiết & Cảm xúc', query: 'samui', level: 'N5' },
-    { label: 'Kinh tế & Thương mại', query: 'keizai', level: 'N2' },
-    { label: 'Hội nghị & Cuộc họp', query: 'kaigi', level: 'N4' },
-    { label: 'Xã hội & Môi trường', query: 'kankyou', level: 'N1' },
-    { label: 'Chữ Hán: Sinh (生)', query: '生', level: 'ALL' },
-    { label: 'Ngữ pháp: ～てから', query: 'てから', level: 'N5' }
+  // Kho 24 đề xuất AI thông minh toàn hệ thống (Từ vựng, Kanji theo Hán Việt, Ngữ pháp) - xoay vòng liên tục
+  const AI_SUGGESTION_POOL = [
+    { label: 'Kanji Hán Việt: HỌC (学)', query: 'học', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: NHẬT (日)', query: 'nhật', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: NHÂN (人)', query: 'nhân', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: THỜI (時)', query: 'thời', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: TÂM (心)', query: 'tâm', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: ĐẠO (道)', query: 'đạo', tag: 'Hán Việt' },
+    { label: 'Động từ sinh hoạt: 食べます', query: 'tabemasu', tag: 'Từ vựng' },
+    { label: 'Trường học & Học tập', query: 'gakkou', tag: 'Từ vựng' },
+    { label: 'Giao tiếp công sở: 会議', query: 'kaigi', tag: 'Công sở' },
+    { label: 'Thời tiết & Cảm xúc', query: 'samui', tag: 'Đời sống' },
+    { label: 'Kinh tế & Thương mại', query: 'keizai', tag: 'Cao cấp' },
+    { label: 'Xã hội & Môi trường', query: 'kankyou', tag: 'Học thuật' },
+    { label: 'Chữ Hán đa nghĩa: 生 (SINH)', query: '生', tag: 'Kanji' },
+    { label: 'Ngữ pháp cốt lõi: ～てから', query: 'てから', tag: 'Ngữ pháp' },
+    { label: 'Ngữ pháp điều kiện: ～たら', query: 'たら', tag: 'Ngữ pháp' },
+    { label: 'Giao thông & Nhà ga', query: 'eki', tag: 'Đời sống' },
+    { label: 'Kanji Hán Việt: ĐẠI (大)', query: 'đại', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: THỦY (水)', query: 'thủy', tag: 'Hán Việt' },
+    { label: 'Chủ đề Bệnh viện & Sức khỏe', query: 'byouin', tag: 'Đời sống' },
+    { label: 'Du lịch & Khách sạn', query: 'ryokou', tag: 'Du lịch' },
+    { label: 'Kanji Hán Việt: KIM (金)', query: 'kim', tag: 'Hán Việt' },
+    { label: 'Kanji Hán Việt: MỘC (木)', query: 'mộc', tag: 'Hán Việt' },
+    { label: 'Ẩm thực & Nhà hàng', query: 'ryouri', tag: 'Ẩm thực' },
+    { label: 'Ngữ pháp lý do: ～ので', query: 'ので', tag: 'Ngữ pháp' }
   ];
 
+  const [aiSuggestionSeed, setAiSuggestionSeed] = useState(function () {
+    return Math.floor(Math.random() * 24);
+  });
+
+  // Tự động xoay vòng gợi ý AI liên tục mỗi 15 giây khi đang mở ô tra cứu
+  useEffect(function () {
+    if (!searchOpen && !mobileSearchOpen) return;
+    const rotateTimer = setInterval(function () {
+      setAiSuggestionSeed(function (prev) { return (prev + 6) % 24; });
+    }, 15000);
+    return function () { clearInterval(rotateTimer); };
+  }, [searchOpen, mobileSearchOpen]);
+
+  const popularTopics = Array.from({ length: 6 }, function (_, idx) {
+    return AI_SUGGESTION_POOL[(aiSuggestionSeed + idx) % AI_SUGGESTION_POOL.length];
+  });
+
+  const shuffleAiSuggestions = useCallback(function () {
+    sounds.playFlip();
+    setAiSuggestionSeed(function (prev) { return (prev + 6) % 24; });
+  }, []);
+
   // Save recent search term to localStorage
-  const saveRecentSearch = useCallback((term) => {
+  const saveRecentSearch = useCallback(function (term) {
     if (!term || !term.trim()) return;
     const clean = term.trim();
-    setRecentSearches((prev) => {
-      const next = [clean, ...prev.filter((t) => t.toLowerCase() !== clean.toLowerCase())].slice(0, 8);
+    setRecentSearches(function (prev) {
+      const next = [clean, ...prev.filter(function (t) { return t.toLowerCase() !== clean.toLowerCase(); })].slice(0, 10);
       try {
         localStorage.setItem('nihongo_recent_searches', JSON.stringify(next));
-      } catch {}
+      } catch (e) {}
       return next;
     });
   }, []);
 
-  const clearRecentSearches = useCallback(() => {
+  const removeRecentSearch = useCallback(function (term) {
+    setRecentSearches(function (prev) {
+      const next = prev.filter(function (t) { return t !== term; });
+      try {
+        localStorage.setItem('nihongo_recent_searches', JSON.stringify(next));
+      } catch (e) {}
+      return next;
+    });
+  }, []);
+
+  const clearRecentSearches = useCallback(function () {
     setRecentSearches([]);
     try {
       localStorage.removeItem('nihongo_recent_searches');
-    } catch {}
+    } catch (e) {}
   }, []);
 
-  // ── DEBOUNCED MULTI-LEVEL DICTIONARY SEARCH (N5 - N1) ──
-  useEffect(() => {
+  // ── DEBOUNCED SYSTEM-WIDE DICTIONARY SEARCH (N5 - N1: Từ vựng, Kanji, Hán Việt, Ngữ pháp) ──
+  useEffect(function () {
     if (!searchQuery.trim()) {
       setSearchResults({
         vocabularies: [],
@@ -192,15 +240,15 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
     }
 
     setSearchLoading(true);
-    const timer = setTimeout(async () => {
+    const timer = setTimeout(async function () {
       try {
         const res = await dictionaryService.search({
           q: searchQuery.trim(),
-          level: searchLevel,
-          type: searchType,
-          limit: 35
+          level: 'ALL',
+          type: 'all',
+          limit: 40
         });
-        if (res.data?.success) {
+        if (res.data && res.data.success) {
           setSearchResults(res.data);
         }
       } catch (err) {
@@ -210,8 +258,8 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
       }
     }, 180);
 
-    return () => clearTimeout(timer);
-  }, [searchQuery, searchLevel, searchType]);
+    return function () { clearTimeout(timer); };
+  }, [searchQuery]);
 
   // Global Shortcut: Ctrl + K or Cmd + K or / to open search
   useEffect(() => {
@@ -317,36 +365,21 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
             <Menu size={22} />
           </button>
 
-          {/* Desktop Sidebar Toggle Button */}
-          <button
-            type="button"
-            onClick={function () {
-              sounds.playFlip();
-              if (toggleSidebarCollapse) toggleSidebarCollapse();
-            }}
-            className="hidden lg:flex p-2 rounded-xl text-slate-600 hover:text-pink-600 hover:bg-pink-50 transition-colors cursor-pointer"
-            title={sidebarCollapsed ? 'Mở rộng thanh menu' : 'Thu gọn thanh menu'}
-            aria-label="Thu gọn hoặc mở rộng thanh menu"
-          >
-            {sidebarCollapsed ? <PanelLeftOpen size={20} /> : <PanelLeftClose size={20} />}
-          </button>
-
-          {/* Level Switcher Dropdown */}
+          {/* Nút chọn cấp độ nhỏ gọn thanh lịch */}
           <div className="relative">
             <button
               type="button"
-              onClick={() => {
+              onClick={function () {
                 sounds.playFlip();
                 setLevelDropdownOpen(!levelDropdownOpen);
               }}
-              className="flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-2xl bg-gradient-to-r from-pink-50 to-rose-50 border border-pink-200 text-xs font-black text-pink-700 hover:border-pink-300 transition-all cursor-pointer shadow-sm active:scale-95"
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl bg-white hover:bg-rose-50/70 border border-slate-200/90 hover:border-rose-300 text-xs font-extrabold text-slate-800 transition-all cursor-pointer shadow-2xs active:scale-95"
+              title="Đổi cấp độ JLPT"
             >
-              <span className="text-[10px] text-pink-500 font-bold hidden xs:inline">Cấp độ</span>
-              <span className="text-pink-800 text-xs sm:text-sm font-extrabold">{currentLevel || 'N5'}</span>
-              <span className="px-1.5 py-0.5 rounded-full bg-pink-600 text-white text-[9px] font-black uppercase">
-                {levels.find((l) => l.id === (currentLevel || 'N5'))?.badge || 'Cơ bản'}
-              </span>
-              <ChevronDown size={13} className={`text-pink-600 transition-transform ${levelDropdownOpen ? 'rotate-180' : ''}`} />
+              <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
+              <span className="text-slate-500 font-semibold hidden sm:inline">JLPT</span>
+              <span className="text-rose-700 font-black">{currentLevel || 'N5'}</span>
+              <ChevronDown size={13} className={`text-slate-400 transition-transform ${levelDropdownOpen ? 'rotate-180 text-rose-600' : ''}`} />
             </button>
 
             {levelDropdownOpen && (
@@ -385,38 +418,38 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
           </div>
         </div>
 
-        {/* ── CENTER: ADVANCED DICTIONARY SEARCH BAR ── */}
-        <div ref={searchRef} className="flex-1 max-w-xl mx-2 sm:mx-4 relative">
-          <div className="relative hidden sm:flex items-center">
-            <Search size={15} className="absolute left-3.5 text-pink-500 pointer-events-none" />
+        {/* ── CENTER: THANH TRA CỨU TỪ ĐIỂN CAO CẤP ── */}
+        <div ref={searchRef} className="flex-1 max-w-lg mx-2 sm:mx-4 relative">
+          <div className="relative hidden sm:flex items-center group">
+            <Search size={15} className="absolute left-3.5 text-slate-400 group-focus-within:text-rose-500 transition-colors pointer-events-none" />
             <input
               ref={searchInputRef}
               type="text"
-              placeholder="Tra cứu từ điển N5 - N1 (Kanji, Romaji, Tiếng Việt)..."
+              placeholder="Tra từ điển Nhật Việt (Kanji, Kana, Romaji)..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              onFocus={() => setSearchOpen(true)}
-              onKeyDown={(e) => {
+              onChange={function (e) { setSearchQuery(e.target.value); }}
+              onFocus={function () { setSearchOpen(true); }}
+              onKeyDown={function (e) {
                 if (e.key === 'Enter') {
                   saveRecentSearch(searchQuery);
                 }
               }}
-              className="w-full pl-9 pr-14 py-2 rounded-2xl bg-pink-50/40 border border-pink-200/80 text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-pink-500/20 focus:border-pink-500 transition-all shadow-inner"
+              className="w-full h-9 pl-9 pr-14 rounded-xl bg-slate-50/90 hover:bg-white border border-slate-200/90 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-400 transition-all"
             />
             {searchLoading ? (
-              <Loader2 size={14} className="absolute right-3.5 text-pink-500 animate-spin" />
+              <Loader2 size={14} className="absolute right-3.5 text-rose-500 animate-spin" />
             ) : searchQuery ? (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-3.5 text-slate-400 hover:text-slate-600 cursor-pointer p-0.5"
-                title="Xóa nội dung"
+                onClick={function () { setSearchQuery(''); }}
+                className="absolute right-3 text-slate-400 hover:text-slate-700 cursor-pointer p-0.5"
+                title="Xóa"
               >
                 <X size={14} />
               </button>
             ) : (
-              <kbd className="hidden md:inline-block absolute right-3 px-1.5 py-0.5 rounded bg-pink-100 text-[10px] font-mono font-bold text-pink-700 pointer-events-none select-none">
-                ⌘K
+              <kbd className="hidden md:inline-block absolute right-2.5 px-1.5 py-0.5 rounded-md bg-white border border-slate-200 text-[10px] font-mono font-semibold text-slate-400 pointer-events-none select-none">
+                Ctrl K
               </kbd>
             )}
           </div>
@@ -440,126 +473,89 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
 
           {/* ── DESKTOP ADVANCED DICTIONARY OVERLAY ── */}
           {searchOpen && (
-            <div className="hidden sm:block absolute top-11 left-0 right-0 w-[580px] lg:w-[660px] -translate-x-12 sm:translate-x-0 bg-white rounded-3xl shadow-2xl border border-pink-100 p-4 z-50 animate-in fade-in slide-in-from-top-1 max-h-[540px] overflow-hidden flex flex-col">
-              {/* Header Filters Bar: Category & JLPT Level */}
-              <div className="pb-3 border-b border-pink-50 space-y-2">
-                {/* Type Selection */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-[11px] font-bold">
-                    <button
-                      type="button"
-                      onClick={() => { sounds.playFlip(); setSearchType('all'); }}
-                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        searchType === 'all' ? 'bg-white text-pink-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Tất cả {searchResults.counts.total > 0 && `(${searchResults.counts.total})`}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { sounds.playFlip(); setSearchType('vocab'); }}
-                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        searchType === 'vocab' ? 'bg-white text-pink-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Từ vựng {searchResults.counts.vocab > 0 && `(${searchResults.counts.vocab})`}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { sounds.playFlip(); setSearchType('kanji'); }}
-                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        searchType === 'kanji' ? 'bg-white text-pink-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Chữ Hán {searchResults.counts.kanji > 0 && `(${searchResults.counts.kanji})`}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => { sounds.playFlip(); setSearchType('grammar'); }}
-                      className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                        searchType === 'grammar' ? 'bg-white text-pink-700 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      Ngữ pháp {searchResults.counts.grammar > 0 && `(${searchResults.counts.grammar})`}
-                    </button>
-                  </div>
-
-                  {/* JLPT Level Selector */}
-                  <div className="flex items-center gap-1">
-                    {['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'].map((lvl) => (
-                      <button
-                        key={lvl}
-                        type="button"
-                        onClick={() => { sounds.playFlip(); setSearchLevel(lvl); }}
-                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase transition-all cursor-pointer ${
-                          searchLevel === lvl
-                            ? 'bg-pink-600 text-white shadow-sm'
-                            : 'bg-slate-50 text-slate-500 hover:bg-pink-50 hover:text-pink-600'
-                        }`}
-                      >
-                        {lvl === 'ALL' ? 'Tất cả' : lvl}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
+            <div className="hidden sm:flex absolute top-11 left-0 right-0 w-[580px] lg:w-[660px] -translate-x-12 sm:translate-x-0 bg-white rounded-3xl shadow-2xl border border-pink-100 p-4 z-50 animate-in fade-in slide-in-from-top-1 max-h-[min(75vh,560px)] overflow-hidden flex-col">
               {/* Body Content */}
-              <div className="flex-1 overflow-y-auto py-2 divide-y divide-pink-50/70">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-1 pr-1 divide-y divide-pink-50/70">
                 {!searchQuery.trim() ? (
-                  /* ── EMPTY STATE: RECENT SEARCHES & SMART RECOMMENDATIONS ── */
-                  <div className="space-y-4 py-2">
+                  /* ── EMPTY STATE: RECENT SEARCHES & SMART AI RECOMMENDATIONS ── */
+                  <div className="space-y-4 py-1">
                     {/* Recent Searches */}
                     {recentSearches.length > 0 && (
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 uppercase">
-                          <span className="flex items-center gap-1">
-                            <Clock size={12} />
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-slate-500 uppercase">
+                          <span className="flex items-center gap-1.5">
+                            <Clock size={12} className="text-pink-500" />
                             <span>Lịch sử tra cứu gần đây</span>
                           </span>
                           <button
                             type="button"
                             onClick={clearRecentSearches}
-                            className="text-slate-400 hover:text-rose-600 transition-colors cursor-pointer text-[10px]"
+                            className="text-slate-400 hover:text-rose-600 transition-colors cursor-pointer text-[11px] font-bold"
                           >
-                            Xóa lịch sử
+                            Xóa tất cả
                           </button>
                         </div>
                         <div className="flex flex-wrap gap-1.5">
-                          {recentSearches.map((term, idx) => (
-                            <button
-                              key={idx}
-                              type="button"
-                              onClick={() => handleExecuteSearch(term)}
-                              className="px-2.5 py-1 rounded-xl bg-slate-50 hover:bg-pink-50 text-slate-700 hover:text-pink-700 text-xs font-semibold border border-slate-200 hover:border-pink-200 transition-colors cursor-pointer flex items-center gap-1"
-                            >
-                              <span>{term}</span>
-                            </button>
-                          ))}
+                          {recentSearches.map(function (term, idx) {
+                            return (
+                              <span
+                                key={idx}
+                                className="inline-flex items-center rounded-xl bg-slate-50 hover:bg-pink-50 border border-slate-200 hover:border-pink-200 transition-colors overflow-hidden"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={function () { handleExecuteSearch(term); }}
+                                  className="pl-2.5 pr-1.5 py-1 text-slate-700 hover:text-pink-700 text-xs font-semibold cursor-pointer"
+                                >
+                                  {term}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={'Xóa ' + term}
+                                  onClick={function () { removeRecentSearch(term); }}
+                                  className="pr-2 pl-0.5 py-1 text-slate-400 hover:text-rose-600 cursor-pointer"
+                                >
+                                  <X size={11} />
+                                </button>
+                              </span>
+                            );
+                          })}
                         </div>
                       </div>
                     )}
 
-                    {/* Popular Topics Recommendations */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-1.5 text-[11px] font-black text-pink-700 uppercase tracking-wider">
-                        <Sparkles size={13} className="text-pink-600" />
-                        <span>CHỦ ĐỀ TRA CỨU PHỔ BIẾN (N5 - N1)</span>
+                    {/* Dynamic AI Recommendations */}
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 text-[11px] font-black text-pink-700 uppercase tracking-wider">
+                          <Sparkles size={13} className="text-pink-600" />
+                          <span>TRỢ LÝ AI GỢI Ý TRA CỨU</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={shuffleAiSuggestions}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-50 hover:bg-pink-100 text-pink-700 text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          <RefreshCw size={11} />
+                          <span>Đổi gợi ý</span>
+                        </button>
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        {popularTopics.map((topic, idx) => (
-                          <button
-                            key={idx}
-                            type="button"
-                            onClick={() => handleExecuteSearch(topic.query)}
-                            className="p-2 rounded-xl bg-gradient-to-r from-pink-50/40 to-rose-50/30 hover:from-pink-100/60 hover:to-rose-100/50 border border-pink-100 text-left transition-all cursor-pointer flex items-center justify-between"
-                          >
-                            <span className="text-xs font-bold text-slate-800">{topic.label}</span>
-                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-black border ${getLevelBadgeClass(topic.level)}`}>
-                              {topic.level}
-                            </span>
-                          </button>
-                        ))}
+                        {popularTopics.map(function (topic, idx) {
+                          return (
+                            <button
+                              key={topic.label + idx}
+                              type="button"
+                              onClick={function () { handleExecuteSearch(topic.query); }}
+                              className="p-2.5 rounded-xl bg-gradient-to-r from-pink-50/50 to-rose-50/30 hover:from-pink-100/70 hover:to-rose-100/50 border border-pink-100 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
+                            >
+                              <span className="text-xs font-bold text-slate-800 truncate">{topic.label}</span>
+                              <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-white text-pink-700 border border-pink-200 shrink-0">
+                                {topic.tag}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
 
@@ -1037,7 +1033,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
 
       {/* ── MOBILE FULLSCREEN PREMIUM DICTIONARY OVERLAY ── */}
       {mobileSearchOpen && (
-        <div className="fixed inset-0 z-50 bg-white flex flex-col animate-in fade-in">
+        <div className="fixed inset-0 h-[100dvh] z-50 bg-white flex flex-col overflow-hidden animate-in fade-in">
           {/* Mobile Search Header */}
           <div className="p-3 border-b border-pink-100 flex items-center gap-2 bg-white/95 backdrop-blur-md">
             <div className="relative flex-1">
@@ -1045,10 +1041,10 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
               <input
                 ref={mobileInputRef}
                 type="text"
-                placeholder="Tra cứu từ điển N5 - N1..."
+                placeholder="Tra từ vựng, Kanji, âm Hán Việt..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
+                onChange={function (e) { setSearchQuery(e.target.value); }}
+                onKeyDown={function (e) {
                   if (e.key === 'Enter') saveRecentSearch(searchQuery);
                 }}
                 className="w-full pl-9 pr-8 py-2.5 rounded-2xl bg-pink-50/50 border border-pink-200 text-xs font-semibold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-pink-500/20"
@@ -1056,7 +1052,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
+                  onClick={function () { setSearchQuery(''); }}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-1 cursor-pointer"
                 >
                   <X size={15} />
@@ -1066,105 +1062,94 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
 
             <button
               type="button"
-              onClick={() => setMobileSearchOpen(false)}
+              onClick={function () { setMobileSearchOpen(false); }}
               className="px-3.5 py-2.5 rounded-2xl bg-pink-100 text-pink-700 font-bold text-xs shrink-0 cursor-pointer"
             >
               Đóng
             </button>
           </div>
 
-          {/* Mobile Filter Tabs (Category & Level) */}
-          <div className="p-2 border-b border-pink-50 bg-slate-50/70 space-y-1.5 overflow-x-auto">
-            {/* Category pills */}
-            <div className="flex items-center gap-1.5">
-              {[
-                { id: 'all', label: 'Tất cả' },
-                { id: 'vocab', label: 'Từ vựng' },
-                { id: 'kanji', label: 'Chữ Hán' },
-                { id: 'grammar', label: 'Ngữ pháp' }
-              ].map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => { sounds.playFlip(); setSearchType(t.id); }}
-                  className={`px-3 py-1 rounded-xl text-xs font-bold shrink-0 transition-colors ${
-                    searchType === t.id
-                      ? 'bg-pink-600 text-white shadow-sm'
-                      : 'bg-white text-slate-600 border border-slate-200'
-                  }`}
-                >
-                  {t.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Level pills */}
-            <div className="flex items-center gap-1 overflow-x-auto pt-0.5">
-              {['ALL', 'N5', 'N4', 'N3', 'N2', 'N1'].map((lvl) => (
-                <button
-                  key={lvl}
-                  type="button"
-                  onClick={() => { sounds.playFlip(); setSearchLevel(lvl); }}
-                  className={`px-2.5 py-0.5 rounded-lg text-[10px] font-black uppercase shrink-0 transition-colors ${
-                    searchLevel === lvl
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-white text-slate-500 border border-slate-200'
-                  }`}
-                >
-                  {lvl === 'ALL' ? 'Tất cả JLPT' : lvl}
-                </button>
-              ))}
-            </div>
-          </div>
-
           {/* Mobile Results Body */}
-          <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 pb-16 space-y-3" style={{ WebkitOverflowScrolling: 'touch' }}>
             {!searchQuery.trim() ? (
               <div className="space-y-4 py-2">
                 {/* Recent Searches */}
                 {recentSearches.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-400 uppercase">
-                      <span>Lịch sử tra cứu</span>
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs font-bold text-slate-500 uppercase">
+                      <span className="flex items-center gap-1.5">
+                        <Clock size={13} className="text-pink-500" />
+                        <span>Lịch sử tra cứu gần đây</span>
+                      </span>
                       <button
                         type="button"
                         onClick={clearRecentSearches}
-                        className="text-slate-400 hover:text-rose-600 text-[11px]"
+                        className="text-slate-400 hover:text-rose-600 text-[11px] font-bold"
                       >
-                        Xóa
+                        Xóa tất cả
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {recentSearches.map((term, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => handleExecuteSearch(term)}
-                          className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold"
-                        >
-                          {term}
-                        </button>
-                      ))}
+                      {recentSearches.map(function (term, idx) {
+                        return (
+                          <span
+                            key={idx}
+                            className="inline-flex items-center rounded-xl bg-slate-100 border border-slate-200 overflow-hidden"
+                          >
+                            <button
+                              type="button"
+                              onClick={function () { handleExecuteSearch(term); }}
+                              className="pl-3 pr-1.5 py-1.5 text-slate-700 text-xs font-semibold"
+                            >
+                              {term}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={'Xóa ' + term}
+                              onClick={function () { removeRecentSearch(term); }}
+                              className="pr-2.5 pl-0.5 py-1.5 text-slate-400 hover:text-rose-600"
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
 
-                {/* Popular Topics */}
+                {/* Dynamic AI Suggestions */}
                 <div className="space-y-2">
-                  <span className="text-xs font-black text-pink-700 uppercase tracking-wider block">
-                    CHỦ ĐỀ TRA CỨU PHỔ BIẾN
-                  </span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {popularTopics.map((topic, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => handleExecuteSearch(topic.query)}
-                        className="p-2.5 rounded-xl bg-pink-50/50 border border-pink-100 text-left text-xs font-bold text-slate-800"
-                      >
-                        {topic.label}
-                      </button>
-                    ))}
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-black text-pink-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <Sparkles size={13} />
+                      <span>Trợ lý AI gợi ý tra cứu</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={shuffleAiSuggestions}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-50 text-pink-700 text-[11px] font-bold"
+                    >
+                      <RefreshCw size={11} />
+                      <span>Đổi gợi ý</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {popularTopics.map(function (topic, idx) {
+                      return (
+                        <button
+                          key={topic.label + idx}
+                          type="button"
+                          onClick={function () { handleExecuteSearch(topic.query); }}
+                          className="p-2.5 rounded-xl bg-pink-50/50 border border-pink-100 text-left text-xs font-bold text-slate-800 flex items-center justify-between gap-2"
+                        >
+                          <span className="truncate">{topic.label}</span>
+                          <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-white text-pink-700 border border-pink-200 shrink-0">
+                            {topic.tag}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>

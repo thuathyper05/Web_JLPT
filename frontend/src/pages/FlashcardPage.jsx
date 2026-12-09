@@ -297,175 +297,54 @@ export default function FlashcardPage() {
     allCards.length > 0 ? Math.round((masteredWords.length / allCards.length) * 100) : 0;
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* ── 1. HEADER & CONTROLS ── */}
-      <div className="p-5 sm:p-7 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/40 font-jp font-black text-8xl pointer-events-none select-none">
-          学
+    <div className="space-y-4 sm:space-y-5 max-w-4xl mx-auto pb-16 page-reveal">
+      {/* HEADER ĐỒNG BỘ MẪU ẢNH 3 */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            Flashcard {activeLevel} | Bài {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Đã thuộc {masteredWords.length}/{allCards.length} từ | Hoàn thành {completionPercentage}%
+          </p>
         </div>
-
-        <div className="relative z-10 space-y-4">
-          {/* Top Level and Lesson Title */}
-          <div>
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider mb-2 border border-pink-100">
-              <Layers size={13} className="text-pink-600" />
-              <span>
-                {activeLevel === 'N4'
-                  ? 'MINNA NO NIHONGO II'
-                  : activeLevel === 'N3'
-                  ? 'SOUMATOME & SHINKANZEN N3'
-                  : activeLevel === 'N2'
-                  ? 'SOUMATOME & SHINKANZEN N2'
-                  : activeLevel === 'N1'
-                  ? 'THƯỢNG CẤP BÁC HỌC N1'
-                  : 'MINNA NO NIHONGO I'}{' '}
-                — BÀI {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
-              </span>
-            </div>
-
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug">
-              Thẻ Nhớ Flashcard 3D ({activeLevel})
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Lật thẻ phản xạ hai chiều Nhật – Việt, lưu tiến độ tức thì theo thời gian thực.
-            </p>
-          </div>
-
-          {/* Real-time Lesson Progress Stats Bar */}
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-pink-50/60 via-rose-50/40 to-slate-50/60 border border-pink-100/80 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-              <div className="flex items-center gap-2">
-                <span className="text-slate-700">Tiến độ bài học:</span>
-                <span className="text-pink-600 font-extrabold">
-                  {masteredWords.length} / {allCards.length} từ đã thuộc
-                </span>
-                <span className="text-slate-400 font-semibold">({completionPercentage}%)</span>
-              </div>
-
-              {/* Status Badges in Real-Time */}
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-100/80 text-emerald-800 text-[11px] font-bold">
-                  <Check size={11} className="stroke-[3]" />
-                  <span>{masteredWords.length} Đã thuộc</span>
-                </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-100/80 text-rose-800 text-[11px] font-bold">
-                  <RotateCcw size={11} className="stroke-[2.5]" />
-                  <span>{reviewWords.length} Cần ôn</span>
-                </span>
-                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[11px] font-bold">
-                  <span>{unstudiedWords.length} Chưa học</span>
-                </span>
-              </div>
-            </div>
-
-            {/* Split Progress Track */}
-            <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden flex">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-extrabold text-slate-800">
+          <Layers size={14} className="text-pink-600" />
+          <span>{allCards.length} thẻ</span>
+        </span>
+      </div>
+      <div className="ui-card p-4 sm:p-5">
+        <div className="space-y-4">
+          {/* Thanh tiến độ mảnh & công cụ 1 hàng gọn đẹp */}
+          <div className="space-y-3">
+            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden flex">
               <div
                 className="h-full bg-emerald-500 transition-all duration-300"
-                style={{
-                  width: `${(masteredWords.length / (allCards.length || 1)) * 100}%`
-                }}
+                style={{ width: `${(masteredWords.length / (allCards.length || 1)) * 100}%` }}
                 title={`Đã thuộc: ${masteredWords.length}`}
               />
               <div
                 className="h-full bg-rose-400 transition-all duration-300"
-                style={{
-                  width: `${(reviewWords.length / (allCards.length || 1)) * 100}%`
-                }}
+                style={{ width: `${(reviewWords.length / (allCards.length || 1)) * 100}%` }}
                 title={`Cần ôn: ${reviewWords.length}`}
               />
             </div>
-          </div>
-
-          {/* Quick Action Buttons & Filters Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-            {/* Filter Tabs: Real-time Selection */}
-            <div className="flex items-center p-1 bg-slate-100/80 rounded-xl border border-slate-200/80 flex-wrap gap-1">
-              <button
-                type="button"
-                onClick={() => applyFilter('all')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  cardFilter === 'all'
-                    ? 'bg-white text-pink-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Tất cả ({allCards.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => applyFilter('unmastered')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1 cursor-pointer ${
-                  cardFilter === 'unmastered'
-                    ? 'bg-white text-rose-700 shadow-sm'
-                    : 'text-slate-600 hover:text-rose-700'
-                }`}
-                title="Lọc các từ cần ôn hoặc chưa đánh giá"
-              >
-                <span>Chưa thuộc ({unmasteredWords.length})</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => applyFilter('needs_review')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  cardFilter === 'needs_review'
-                    ? 'bg-white text-rose-600 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Cần ôn ({reviewWords.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => applyFilter('mastered')}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  cardFilter === 'mastered'
-                    ? 'bg-white text-emerald-700 shadow-sm'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Đã thuộc ({masteredWords.length})
-              </button>
-            </div>
-
-            {/* Quick Restart & Reset Buttons */}
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Button: Làm lại từ đầu */}
-              <button
-                type="button"
-                onClick={handleRestartSession}
-                className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-pink-50 hover:border-pink-200 text-xs font-bold text-slate-700 hover:text-pink-700 flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm active:scale-95"
-                title="Quay lại thẻ đầu tiên"
-              >
-                <RotateCcw size={13} className="text-pink-600" />
-                <span>Làm lại từ đầu</span>
-              </button>
-
-              {/* Button: Làm từ chưa thuộc */}
-              {unmasteredWords.length > 0 && cardFilter !== 'unmastered' && (
-                <button
-                  type="button"
-                  onClick={() => applyFilter('unmastered')}
-                  className="px-3.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-xs font-extrabold text-rose-700 flex items-center gap-1.5 transition-colors cursor-pointer shadow-sm active:scale-95"
-                  title="Chỉ học các từ chưa thuộc hoặc cần ôn lại"
-                >
-                  <Filter size={13} className="text-rose-600" />
-                  <span>Làm từ chưa thuộc ({unmasteredWords.length})</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="ui-seg-group no-scrollbar">
+                <button type="button" onClick={() => applyFilter('all')} className={cardFilter === 'all' ? 'ui-seg-btn-active' : 'ui-seg-btn'}>Tất cả ({allCards.length})</button>
+                <button type="button" onClick={() => applyFilter('unmastered')} className={cardFilter === 'unmastered' ? 'ui-seg-btn-active' : 'ui-seg-btn'}>Chưa thuộc ({unmasteredWords.length})</button>
+                <button type="button" onClick={() => applyFilter('needs_review')} className={cardFilter === 'needs_review' ? 'ui-seg-btn-active' : 'ui-seg-btn'}>Cần ôn ({reviewWords.length})</button>
+                <button type="button" onClick={() => applyFilter('mastered')} className={cardFilter === 'mastered' ? 'ui-seg-btn-active' : 'ui-seg-btn'}>Đã thuộc ({masteredWords.length})</button>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button type="button" onClick={handleRestartSession} className="min-h-[34px] px-3 border border-slate-200 bg-white hover:border-pink-300 text-xs font-bold text-slate-700 inline-flex items-center gap-1.5 transition-colors cursor-pointer" title="Quay lại thẻ đầu tiên">
+                  <RotateCcw size={13} className="text-pink-600" />
+                  <span>Học lại</span>
                 </button>
-              )}
-
-              {/* Reset Lesson Progress Trigger */}
-              <button
-                type="button"
-                onClick={() => setShowResetConfirm(!showResetConfirm)}
-                className="p-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer"
-                title="Xóa trạng thái bài này để học mới"
-              >
-                <Trash2 size={14} />
-              </button>
+                <button type="button" onClick={() => setShowResetConfirm(!showResetConfirm)} className="min-h-[34px] px-2.5 border border-slate-200 bg-white hover:border-rose-300 text-slate-500 hover:text-rose-600 transition-colors cursor-pointer inline-flex items-center justify-center" title="Đặt lại tiến độ bài này">
+                  <Trash2 size={14} />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -500,32 +379,18 @@ export default function FlashcardPage() {
           {/* Tool Settings Row: Direction, Lesson Picker, Audio, Shuffle */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-pink-50">
             {/* Direction Switch */}
-            <div className="flex items-center p-1 bg-pink-50/70 rounded-xl border border-pink-100">
+            <div className="ui-seg-group">
               <button
                 type="button"
-                onClick={() => {
-                  sounds.playFlip();
-                  setDirection('jp_to_vi');
-                }}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  direction === 'jp_to_vi'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
+                onClick={function () { sounds.playFlip(); setDirection('jp_to_vi'); }}
+                className={direction === 'jp_to_vi' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
               >
                 Nhật sang Việt
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  sounds.playFlip();
-                  setDirection('vi_to_jp');
-                }}
-                className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all cursor-pointer ${
-                  direction === 'vi_to_jp'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
+                onClick={function () { sounds.playFlip(); setDirection('vi_to_jp'); }}
+                className={direction === 'vi_to_jp' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
               >
                 Việt sang Nhật
               </button>
@@ -683,9 +548,8 @@ export default function FlashcardPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="text-emerald-600">{masteredWords.length} đã thuộc</span>
-              <span className="text-slate-300">•</span>
-              <span className="text-rose-600">{reviewWords.length} cần ôn</span>
+              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-100">{masteredWords.length} đã thuộc</span>
+              <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-100">{reviewWords.length} cần ôn</span>
             </div>
           </div>
 
@@ -697,30 +561,32 @@ export default function FlashcardPage() {
             />
           </div>
 
-          {/* 3D Flipping Card Container */}
+          {/* 3D Flipping Card Container (Hoạt ảnh lật 3D mượt thật, không mất nội dung) */}
           <div
             onClick={handleFlip}
-            className="perspective-1000 min-h-[340px] cursor-pointer select-none group"
+            className="perspective-1000 cursor-pointer select-none group"
           >
             <div
-              className={`w-full min-h-[340px] rounded-3xl p-6 sm:p-8 bg-white border border-pink-100 shadow-lotus hover:shadow-lotus-lg transition-all duration-500 transform-style-preserve-3d flex flex-col justify-between text-center relative ${
-                isFlipped ? 'rotate-y-180 bg-gradient-to-b from-white to-pink-50/40' : ''
-              }`}
+              className="relative w-full min-h-[340px] grid transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] transform-style-preserve-3d"
+              style={{ transform: isFlipped ? 'rotateY(180deg)' : 'rotateY(0deg)' }}
             >
               {/* ── FRONT OF CARD ── */}
               <div
-                className={`backface-hidden flex flex-col justify-between h-full space-y-6 ${
-                  isFlipped ? 'hidden' : 'flex'
-                }`}
+                className="col-start-1 row-start-1 backface-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-b from-white via-white to-rose-50/40 border border-pink-200/80 shadow-lotus group-hover:shadow-lotus-lg flex flex-col justify-between text-center relative overflow-hidden"
+                style={{ WebkitBackfaceVisibility: 'hidden', backfaceVisibility: 'hidden' }}
               >
-                {/* Top Card HUD: Index & Real-time Status Badge */}
-                <div className="flex justify-between items-center gap-2">
+                <div className="pointer-events-none absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 via-pink-500 to-amber-400" aria-hidden="true" />
+                <div className="pointer-events-none absolute -right-4 -bottom-5 font-jp font-black text-[110px] leading-none text-pink-200/20 select-none" aria-hidden="true">
+                  詞
+                </div>
+
+                {/* Top Card HUD */}
+                <div className="relative z-10 flex justify-between items-center gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-xl bg-pink-50 text-pink-700 font-extrabold text-[11px] border border-pink-100">
-                      Bài {selectedLesson} - #{currentIndex + 1}
+                    <span className="px-2.5 py-1 rounded-xl bg-rose-50 text-rose-700 font-extrabold text-[11px] border border-rose-200/70">
+                      Bài {selectedLesson} / #{currentIndex + 1}
                     </span>
 
-                    {/* Instant Real-Time Status Badge */}
                     {currentCardStatus === 'mastered' ? (
                       <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-bold text-[11px] border border-emerald-200">
                         <Check size={12} className="stroke-[3]" />
@@ -740,19 +606,19 @@ export default function FlashcardPage() {
 
                   <button
                     type="button"
-                    onClick={(e) => {
+                    onClick={function (e) {
                       e.stopPropagation();
-                      askAi('explain_vocab', currentCard, `AI: ${currentCard.kanji || currentCard.kana}`);
+                      askAi('explain_vocab', currentCard, 'AI: ' + (currentCard.kanji || currentCard.kana));
                     }}
-                    className="p-1.5 rounded-lg text-pink-600 bg-pink-50 hover:bg-pink-100 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-pink-600 bg-white border border-pink-200 hover:bg-pink-50 transition-colors cursor-pointer"
                     title="Hỏi AI Sensei"
                   >
                     <Sparkles size={16} />
                   </button>
                 </div>
 
-                {/* Center Word with Furigana & Romaji */}
-                <div className="py-6 space-y-3">
+                {/* Center Word */}
+                <div className="relative z-10 py-6 space-y-3">
                   {direction === 'jp_to_vi' ? (
                     <div className="flex flex-col items-center justify-center gap-2">
                       <FuriganaWord
@@ -763,7 +629,7 @@ export default function FlashcardPage() {
                         size="5xl"
                       />
                       {currentCard.romaji && (
-                        <span className="text-xs font-semibold text-slate-400 font-mono tracking-wider">
+                        <span className="px-3 py-0.5 rounded-lg bg-rose-50/70 text-xs font-semibold text-rose-700 font-mono tracking-wider border border-rose-100">
                           {currentCard.romaji}
                         </span>
                       )}
@@ -776,25 +642,32 @@ export default function FlashcardPage() {
                 </div>
 
                 {/* Footer Hint */}
-                <div className="text-[10px] text-slate-400 font-medium">
-                  Chạm thẻ hoặc nhấn <span className="font-bold text-pink-600">Space</span> để lật xem đáp án
+                <div className="relative z-10 text-[11px] text-slate-400 font-medium">
+                  Chạm thẻ hoặc nhấn <span className="font-bold text-rose-600">Space</span> để lật xem đáp án
                 </div>
               </div>
 
               {/* ── BACK OF CARD ── */}
               <div
-                className={`backface-hidden rotate-y-180 flex flex-col justify-between h-full space-y-6 ${
-                  !isFlipped ? 'hidden' : 'flex'
-                }`}
+                className="col-start-1 row-start-1 backface-hidden rounded-3xl p-6 sm:p-8 bg-gradient-to-b from-white via-rose-50/35 to-pink-50/60 border border-rose-200/90 shadow-lotus-lg flex flex-col justify-between text-center relative overflow-hidden"
+                style={{
+                  transform: 'rotateY(180deg)',
+                  WebkitBackfaceVisibility: 'hidden',
+                  backfaceVisibility: 'hidden'
+                }}
               >
+                <div className="pointer-events-none absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-400" aria-hidden="true" />
+                <div className="pointer-events-none absolute -left-4 -bottom-5 font-jp font-black text-[110px] leading-none text-emerald-200/20 select-none" aria-hidden="true">
+                  答
+                </div>
+
                 {/* Top Card HUD */}
-                <div className="flex justify-between items-center gap-2">
+                <div className="relative z-10 flex justify-between items-center gap-2">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-extrabold text-[11px] border border-emerald-100">
-                      Đáp Án Chi Tiết
+                    <span className="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 font-extrabold text-[11px] border border-emerald-200">
+                      Đáp án chi tiết
                     </span>
 
-                    {/* Instant Status on Back */}
                     {currentCardStatus === 'mastered' ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 font-bold text-[10px]">
                         <Check size={11} className="stroke-[3]" />
@@ -810,11 +683,11 @@ export default function FlashcardPage() {
 
                   <button
                     type="button"
-                    onClick={(e) => {
+                    onClick={function (e) {
                       e.stopPropagation();
                       speakJapanese(currentCard.kanji, currentCard.clean_kana || currentCard.kana);
                     }}
-                    className="p-1.5 rounded-lg text-pink-600 bg-pink-50 hover:bg-pink-100 transition-colors cursor-pointer"
+                    className="p-2 rounded-xl text-rose-600 bg-white border border-rose-200 hover:bg-rose-50 transition-colors cursor-pointer"
                     title="Nghe lại phát âm"
                   >
                     <Volume2 size={16} />
@@ -822,8 +695,8 @@ export default function FlashcardPage() {
                 </div>
 
                 {/* Center Translation & Details */}
-                <div className="py-4 space-y-3">
-                  <div className="text-2xl sm:text-3xl font-extrabold text-pink-700">
+                <div className="relative z-10 py-4 space-y-3">
+                  <div className="text-2xl sm:text-3xl font-extrabold text-rose-700 leading-snug">
                     {direction === 'jp_to_vi' ? (
                       currentCard.clean_vietnamese || currentCard.vietnamese
                     ) : (
@@ -844,7 +717,7 @@ export default function FlashcardPage() {
                     )}
                   </div>
 
-                  {direction === 'jp_to_vi' && currentCard.kanji && currentCard.kanji !== '-' && currentCard.kanji !== '–' && (
+                  {direction === 'jp_to_vi' && (
                     <div className="flex flex-col items-center justify-center gap-1">
                       <FuriganaWord
                         kanji={currentCard.kanji}
@@ -854,7 +727,7 @@ export default function FlashcardPage() {
                         size="xl"
                       />
                       {currentCard.romaji && (
-                        <span className="text-xs font-semibold text-pink-500 font-mono tracking-wider">
+                        <span className="text-xs font-semibold text-rose-500 font-mono tracking-wider">
                           {currentCard.romaji}
                         </span>
                       )}
@@ -862,15 +735,14 @@ export default function FlashcardPage() {
                   )}
 
                   {currentCard.usage_note && (
-                    <p className="text-xs text-slate-500 bg-white/80 p-2.5 rounded-xl border border-pink-100 max-w-sm mx-auto flex items-center justify-center gap-1.5">
-                      <Sparkles size={13} className="text-pink-600 shrink-0" />
-                      <span>{currentCard.usage_note}</span>
+                    <p className="text-xs text-slate-600 bg-white/90 p-3 rounded-xl border border-pink-100 max-w-sm mx-auto">
+                      {currentCard.usage_note}
                     </p>
                   )}
                 </div>
 
                 {/* Footer Hint */}
-                <div className="text-[10px] text-slate-400 font-medium">
+                <div className="relative z-10 text-[11px] text-slate-400 font-medium">
                   Đánh giá ghi nhớ bằng 2 nút bên dưới hoặc phím 1 và 2
                 </div>
               </div>

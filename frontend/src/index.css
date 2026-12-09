@@ -6,12 +6,233 @@
   :root {
     --app-safe-top: env(safe-area-inset-top, 0px);
     --app-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --header-height: 4rem;
+    --color-primary: #db2777;
+    --color-primary-dark: #be185d;
+    --color-surface: #ffffff;
+    --color-bg: #fdf9fc;
+    --color-border-soft: rgba(244, 114, 182, 0.22);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: calc(var(--header-height) + 1.25rem);
   }
 
   body {
     -webkit-tap-highlight-color: transparent;
     overflow-x: hidden;
+    font-family: 'Be Vietnam Pro', 'Noto Sans JP', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #f8f9fb;
+    background-image:
+      radial-gradient(at 0% 0%, rgba(252, 231, 243, 0.45) 0px, transparent 36%),
+      radial-gradient(at 100% 0%, rgba(224, 242, 254, 0.35) 0px, transparent 34%);
+    background-attachment: fixed;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
   }
+
+  h1, h2, h3 {
+    font-family: 'Be Vietnam Pro', 'Zen Maru Gothic', 'Noto Sans JP', sans-serif;
+  }
+
+  .font-jp {
+    font-family: 'Zen Maru Gothic', 'Noto Sans JP', sans-serif !important;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  /* Toàn bộ nút bấm bo nhẹ tinh tế (6px) thay vì bo tròn quá nhiều */
+  button:not(.game-round-node):not(.ai-bubble-round) {
+    border-radius: 6px !important;
+  }
+}
+
+/* Ẩn ký tự mật khẩu dạng dấu chấm mà không kích hoạt autofill trình duyệt */
+.mask-secret-input {
+  -webkit-text-security: disc;
+  font-family: 'Inter', sans-serif;
+}
+
+/* Hiệu ứng chuyển động sống động liên tục (Floating + Pulse Glow) trực tiếp trên hình Robot AI tách nền, không có viền tròn */
+@keyframes aiMascotAlive {
+  0%, 100% {
+    transform: translateY(0px) rotate(-2.5deg) scale(1);
+    filter: drop-shadow(0 8px 14px rgba(219, 39, 119, 0.28)) drop-shadow(0 0 6px rgba(56, 189, 248, 0.25));
+  }
+  50% {
+    transform: translateY(-11px) rotate(3deg) scale(1.05);
+    filter: drop-shadow(0 16px 24px rgba(219, 39, 119, 0.52)) drop-shadow(0 0 18px rgba(56, 189, 248, 0.55));
+  }
+}
+
+.ai-mascot-alive {
+  animation: aiMascotAlive 2.8s ease-in-out infinite !important;
+  will-change: transform, filter;
+}
+
+/* Hiệu ứng cao cấp cho nút bấm khu vực Game */
+@keyframes gameBtnPulse {
+  0%, 100% {
+    box-shadow: 0 6px 20px -4px rgba(219, 39, 119, 0.35), 0 0 0 0 rgba(236, 72, 153, 0.35);
+  }
+  50% {
+    box-shadow: 0 10px 26px -4px rgba(219, 39, 119, 0.5), 0 0 0 9px rgba(236, 72, 153, 0);
+  }
+}
+
+.game-btn-pulse {
+  animation: gameBtnPulse 2.4s ease-in-out infinite;
+}
+
+@layer components {
+  .ui-card {
+    @apply rounded-2xl bg-white border border-slate-200/80;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 16px -6px rgba(15, 23, 42, 0.05);
+  }
+
+  .ui-card-interactive {
+    @apply rounded-2xl bg-white border border-slate-200/80 transition-all duration-200 hover:border-pink-300/90 hover:-translate-y-0.5;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03), 0 4px 16px -6px rgba(15, 23, 42, 0.05);
+  }
+
+  .ui-card-interactive:hover {
+    box-shadow: 0 12px 26px -10px rgba(219, 39, 119, 0.14), 0 4px 12px -4px rgba(15, 23, 42, 0.05);
+  }
+
+  .ui-glass {
+    background: rgba(255, 255, 255, 0.92);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Hệ thống thanh công cụ & nút bấm gọn cao cấp đồng bộ toàn hệ thống */
+  .ui-toolbar {
+    @apply rounded-xl bg-white/95 border border-slate-200/85 px-3 py-2 flex flex-wrap items-center justify-between gap-2;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+  }
+
+  .ui-seg-group {
+    @apply inline-flex items-center p-0.5 bg-slate-100/90 rounded-lg border border-slate-200/60 overflow-x-auto max-w-full;
+  }
+
+  .ui-seg-btn {
+    @apply min-h-[32px] px-3 py-1 text-xs font-semibold text-slate-600 hover:text-slate-900 transition-all whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5;
+  }
+
+  .ui-seg-btn-active {
+    @apply min-h-[32px] px-3 py-1 text-xs font-bold bg-white text-pink-700 shadow-sm transition-all whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5;
+  }
+}
+
+/* Chuyển động hoa văn Nhật Bản cao cấp (Sakura rơi, Mây Kumo trôi, Mặt trời Hinomaru, Sóng Seigaiha) */
+@keyframes jpPetalDrift {
+  0% {
+    transform: translate3d(0, -14px, 0) rotate(0deg);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.78;
+  }
+  85% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(-72px, 118px, 0) rotate(145deg);
+    opacity: 0;
+  }
+}
+
+@keyframes jpCloudFloat {
+  0%, 100% {
+    transform: translateX(0px);
+  }
+  50% {
+    transform: translateX(18px);
+  }
+}
+
+@keyframes jpSunBreath {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes jpBranchSway {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(2.2deg);
+  }
+}
+
+.jp-petal-1 {
+  animation: jpPetalDrift 7.5s ease-in-out infinite;
+}
+
+.jp-petal-2 {
+  animation: jpPetalDrift 9.2s ease-in-out 2.4s infinite;
+}
+
+.jp-petal-3 {
+  animation: jpPetalDrift 8.4s ease-in-out 4.8s infinite;
+}
+
+.jp-cloud-1 {
+  animation: jpCloudFloat 9s ease-in-out infinite;
+}
+
+.jp-cloud-2 {
+  animation: jpCloudFloat 11.5s ease-in-out 2s infinite reverse;
+}
+
+.jp-sun-breath {
+  transform-origin: 565px 96px;
+  animation: jpSunBreath 5.5s ease-in-out infinite;
+}
+
+.jp-branch-sway {
+  transform-origin: 680px 18px;
+  animation: jpBranchSway 6.2s ease-in-out infinite;
+}
+
+/* Chuyển cảnh vào trang mượt mà cao cấp (không giữ transform sau khi chạy xong để không phá position: fixed) */
+@keyframes softReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.page-reveal {
+  animation: softReveal 0.24s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* 3D Flashcard Perspective and Flip */
@@ -56,4 +277,200 @@
   background: rgba(255, 255, 255, 0.92);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
+}
+
+/* ── EXCLUSIVE ANIMATED ICONS & STREAK/GOAL MOTION ── */
+@keyframes jpBookBreathe {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-2px) rotate(-1.5deg); }
+}
+@keyframes jpPageWave {
+  0%, 100% { transform: scaleX(1); opacity: 0.92; }
+  50% { transform: scaleX(0.82); opacity: 1; }
+}
+@keyframes jpOrbitSpin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes jpOrbitSpinReverse {
+  0% { transform: rotate(360deg); }
+  100% { transform: rotate(0deg); }
+}
+@keyframes jpFlameDance {
+  0%, 100% { transform: scale(1) skewX(0deg) translateY(0px); }
+  25% { transform: scale(1.06, 0.96) skewX(-3deg) translateY(-1px); }
+  55% { transform: scale(0.95, 1.07) skewX(3deg) translateY(-2px); }
+  80% { transform: scale(1.03, 0.98) skewX(-1.5deg) translateY(-0.5px); }
+}
+@keyframes jpEmberRise {
+  0% { transform: translateY(4px) scale(0.6); opacity: 0; }
+  35% { opacity: 0.95; }
+  100% { transform: translateY(-10px) scale(0.3); opacity: 0; }
+}
+@keyframes jpBrushWrite {
+  0%, 100% { transform: translate(0px, 0px) rotate(0deg); }
+  30% { transform: translate(-2.5px, 2px) rotate(-8deg); }
+  65% { transform: translate(2.5px, -1.5px) rotate(6deg); }
+}
+@keyframes jpInkDraw {
+  0% { stroke-dashoffset: 36; opacity: 0.35; }
+  45% { stroke-dashoffset: 0; opacity: 1; }
+  80% { stroke-dashoffset: 0; opacity: 1; }
+  100% { stroke-dashoffset: -36; opacity: 0.35; }
+}
+@keyframes jpTwinkle {
+  0%, 100% { transform: scale(0.75); opacity: 0.45; }
+  50% { transform: scale(1.2); opacity: 1; }
+}
+@keyframes jpCoachFloat {
+  0%, 100% { transform: translateY(0px) rotate(-1deg); }
+  50% { transform: translateY(-4px) rotate(1.5deg); }
+}
+@keyframes jpRippleOut {
+  0% { transform: scale(0.88); opacity: 0.55; }
+  100% { transform: scale(1.28); opacity: 0; }
+}
+@keyframes jpShimmerSlide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.jp-anim-book {
+  animation: jpBookBreathe 3.4s ease-in-out infinite;
+  transform-origin: center;
+}
+.jp-anim-page {
+  animation: jpPageWave 2.6s ease-in-out infinite;
+  transform-origin: center;
+}
+.jp-anim-orbit {
+  animation: jpOrbitSpin 12s linear infinite;
+  transform-origin: center;
+}
+.jp-anim-orbit-rev {
+  animation: jpOrbitSpinReverse 16s linear infinite;
+  transform-origin: center;
+}
+.jp-anim-flame {
+  animation: jpFlameDance 2s ease-in-out infinite;
+  transform-origin: 50% 85%;
+}
+.jp-anim-ember-1 {
+  animation: jpEmberRise 2.2s ease-out infinite;
+}
+.jp-anim-ember-2 {
+  animation: jpEmberRise 2.2s ease-out 1.1s infinite;
+}
+.jp-anim-brush {
+  animation: jpBrushWrite 3.2s ease-in-out infinite;
+  transform-origin: 70% 30%;
+}
+.jp-anim-ink {
+  stroke-dasharray: 36;
+  animation: jpInkDraw 3.2s ease-in-out infinite;
+}
+.jp-anim-twinkle {
+  animation: jpTwinkle 2.2s ease-in-out infinite;
+  transform-origin: center;
+}
+.jp-anim-twinkle-delay {
+  animation: jpTwinkle 2.2s ease-in-out 1.1s infinite;
+  transform-origin: center;
+}
+.jp-anim-coach-float {
+  animation: jpCoachFloat 3.6s ease-in-out infinite;
+}
+.jp-anim-ripple {
+  animation: jpRippleOut 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.jp-anim-shimmer {
+  animation: jpShimmerSlide 3.4s ease-in-out infinite;
+}
+
+/* Hoạt ảnh cao cấp cho 4 icon độc quyền, linh vật AI sống động & sóng âm thanh */
+@keyframes jpPageFlip {
+  0%, 100% { transform: scaleX(1) skewY(0deg); opacity: 1; }
+  45% { transform: scaleX(0.18) skewY(-8deg); opacity: 0.72; }
+  55% { transform: scaleX(0.18) skewY(8deg); opacity: 0.72; }
+}
+@keyframes jpFloatUpSoft {
+  0% { transform: translateY(3px) scale(0.85); opacity: 0; }
+  35% { opacity: 0.95; }
+  75% { opacity: 0.85; }
+  100% { transform: translateY(-9px) scale(1.05); opacity: 0; }
+}
+@keyframes jpTrophyBob {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.04); }
+}
+@keyframes jpMascotAlive {
+  0%, 100% { transform: translateY(0px) rotate(-2deg) scale(1, 1); }
+  25% { transform: translateY(-5px) rotate(2.5deg) scale(0.98, 1.03); }
+  50% { transform: translateY(-2px) rotate(-1deg) scale(1.03, 0.97); }
+  75% { transform: translateY(-6px) rotate(1.8deg) scale(0.99, 1.02); }
+}
+@keyframes jpWaveBar {
+  0%, 100% { transform: scaleY(0.28); }
+  50% { transform: scaleY(1); }
+}
+@keyframes jpSeigaihaDrift {
+  0% { transform: translateX(0px); }
+  50% { transform: translateX(-18px); }
+  100% { transform: translateX(0px); }
+}
+
+.jp-anim-page-flip {
+  animation: jpPageFlip 3s ease-in-out infinite;
+  transform-origin: 24px 25px;
+}
+.jp-anim-float-up {
+  animation: jpFloatUpSoft 2.8s ease-out infinite;
+}
+.jp-anim-trophy {
+  animation: jpTrophyBob 2.8s ease-in-out infinite;
+  transform-origin: center;
+}
+.jp-anim-mascot-alive {
+  animation: jpMascotAlive 3.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  transform-origin: 50% 80%;
+}
+.jp-anim-wave-bar {
+  animation: jpWaveBar 1.1s ease-in-out infinite;
+  transform-origin: center;
+}
+.jp-anim-seigaiha {
+  animation: jpSeigaihaDrift 14s ease-in-out infinite;
+}
+
+/* Giữ trải nghiệm cuộn mượt khi người dùng bật giảm chuyển động */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+
+/* Chế độ in chứng chỉ HYPER JAPANESE TEST chuẩn khổ giấy A4 */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+  body * {
+    visibility: hidden;
+  }
+  #hyper-jlpt-certificate-print,
+  #hyper-jlpt-certificate-print * {
+    visibility: visible;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  #hyper-jlpt-certificate-print {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: 100%;
+    max-width: 194mm;
+    box-shadow: none !important;
+  }
 }

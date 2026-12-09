@@ -137,105 +137,79 @@ export default function LessonsPage() {
   });
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* ── 1. HEADER BANNER ── */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/50 font-jp font-black text-8xl pointer-events-none select-none">
-          学
-        </div>
-
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider mb-2.5">
-            <BookOpen size={13} className="text-pink-600" />
-            <span>
-              {activeLevel === 'N4' ? 'MINNA NO NIHONGO II' :
-               activeLevel === 'N3' ? 'SOUMATOME & SHINKANZEN N3' :
-               activeLevel === 'N2' ? 'SOUMATOME & SHINKANZEN N2' :
-               activeLevel === 'N1' ? 'THƯỢNG CẤP BÁC HỌC N1' :
-               'MINNA NO NIHONGO I'} — BÀI {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
-            </span>
-          </div>
-
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug mb-1.5">
+    <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto pb-16 page-reveal">
+      {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight truncate mb-0">
             Bài {selectedLesson}: {lessonInfo?.title || 'Từ vựng & Mẫu câu'}
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl mb-5">
-            {lessonInfo?.description || `Trọn bộ ${vocabularies.length} từ vựng cấp độ ${activeLevel} tích hợp phát âm chuẩn Tokyo và giải thích AI.`}
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            JLPT {activeLevel} | {vocabularies.length} từ vựng trọng tâm
           </p>
+        </div>
 
-          {/* Controls Bar: Lesson Dropdown + Mode Switch + Quick Links */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-pink-50">
-            {/* Left: Choose Lesson */}
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500">Chọn bài:</span>
-              <select
-                value={selectedLesson}
-                onChange={(e) => {
-                  sounds.playFlip();
-                  setSelectedLesson(parseInt(e.target.value, 10));
-                }}
-                className="px-3 py-1.5 rounded-xl border border-pink-200 bg-pink-50/50 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 cursor-pointer max-w-[280px] sm:max-w-md truncate"
-              >
-                {lessonsList.length > 0 ? (
-                  lessonsList.map((l) => (
-                    <option key={l.lesson_number} value={l.lesson_number}>
-                      Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title} ({l.vocab_count || 0} từ)
-                    </option>
-                  ))
-                ) : (
-                  <option value={selectedLesson}>
-                    Bài {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
-                  </option>
-                )}
-              </select>
-            </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={function () { setActiveTab('flashcard'); }}
+            className="min-h-[36px] px-3 bg-white border border-slate-200 hover:border-pink-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <Layers size={14} className="text-pink-600" />
+            <span>Flashcard</span>
+          </button>
+          <button
+            type="button"
+            onClick={function () { setActiveTab('quiz'); }}
+            className="min-h-[36px] px-3 bg-white border border-slate-200 hover:border-emerald-300 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 shadow-2xs cursor-pointer"
+          >
+            <CheckSquare size={14} className="text-emerald-600" />
+            <span>Trắc nghiệm</span>
+          </button>
+        </div>
+      </div>
 
-            {/* Middle: View Mode Tabs */}
-            <div className="flex items-center p-1 bg-pink-50/60 rounded-xl border border-pink-100">
-              <button
-                type="button"
-                onClick={() => { sounds.playFlip(); setViewMode('single'); }}
-                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-                  viewMode === 'single'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Từng từ
-              </button>
-              <button
-                type="button"
-                onClick={() => { sounds.playFlip(); setViewMode('list'); }}
-                className={`px-3 py-1 text-xs font-bold rounded-lg transition-all ${
-                  viewMode === 'list'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Danh sách
-              </button>
-            </div>
+      {/* Thanh chọn bài & chế độ xem gọn */}
+      <div className="ui-card p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+        <select
+          aria-label="Chọn bài học"
+          value={selectedLesson}
+          onChange={function (e) {
+            sounds.playFlip();
+            setSelectedLesson(parseInt(e.target.value, 10));
+          }}
+          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 cursor-pointer max-w-full sm:max-w-sm truncate"
+        >
+          {lessonsList.length > 0 ? (
+            lessonsList.map(function (l) {
+              return (
+                <option key={l.lesson_number} value={l.lesson_number}>
+                  Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title} ({l.vocab_count || 0} từ)
+                </option>
+              );
+            })
+          ) : (
+            <option value={selectedLesson}>
+              Bài {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
+            </option>
+          )}
+        </select>
 
-            {/* Right: Quick Links to Flashcard / Quiz */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setActiveTab('flashcard')}
-                className="px-3 py-1.5 rounded-xl border border-purple-200 text-purple-700 hover:bg-purple-50 text-xs font-bold flex items-center gap-1.5 transition-colors"
-              >
-                <Layers size={14} />
-                <span>Flashcard</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('quiz')}
-                className="px-3 py-1.5 rounded-xl border border-emerald-200 text-emerald-700 hover:bg-emerald-50 text-xs font-bold flex items-center gap-1.5 transition-colors"
-              >
-                <CheckSquare size={14} />
-                <span>Trắc nghiệm</span>
-              </button>
-            </div>
-          </div>
+        <div className="ui-seg-group">
+          <button
+            type="button"
+            onClick={function () { sounds.playFlip(); setViewMode('single'); }}
+            className={viewMode === 'single' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
+          >
+            Từng từ
+          </button>
+          <button
+            type="button"
+            onClick={function () { sounds.playFlip(); setViewMode('list'); }}
+            className={viewMode === 'list' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
+          >
+            Danh sách
+          </button>
         </div>
       </div>
 
@@ -282,13 +256,20 @@ export default function LessonsPage() {
                 />
               </div>
 
-              {/* Main Flashcard Card */}
-              <div className="p-8 rounded-3xl bg-white border border-pink-100 shadow-lotus relative overflow-hidden text-center space-y-6">
+              {/* Main Vocabulary Study Card (Japanese Washi Editorial Style) */}
+              <div
+                className="p-6 sm:p-8 rounded-3xl border border-pink-200/80 shadow-lotus relative overflow-hidden text-center space-y-6"
+                style={{ background: 'linear-gradient(155deg, #ffffff 0%, #fffafb 65%, #fff5f8 100%)' }}
+              >
+                <div className="pointer-events-none absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-rose-500 via-pink-500 to-amber-400" aria-hidden="true" />
+                <div className="pointer-events-none absolute -right-5 -bottom-6 font-jp font-black text-[120px] leading-none text-pink-200/25 select-none" aria-hidden="true">
+                  語
+                </div>
                 {/* Top Toolbar in Card */}
-                <div className="flex justify-between items-center">
+                <div className="relative z-10 flex justify-between items-center">
                   <div className="flex items-center gap-2">
-                    <span className="px-2.5 py-1 rounded-lg bg-pink-600 text-white font-extrabold text-[11px]">
-                      Bài {selectedLesson} - #{currentIndex + 1}
+                    <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200/80 font-extrabold text-[11px]">
+                      Bài {selectedLesson} / Từ #{currentIndex + 1}
                     </span>
                     {currentWord && guestProgress && guestProgress[currentWord.id] ? (
                       <span className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border ${
@@ -306,8 +287,8 @@ export default function LessonsPage() {
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
-                      onClick={() => askAi('explain_vocab', currentWord, `AI Phân Tích: ${currentWord.kanji || currentWord.kana}`)}
-                      className="px-2.5 py-1 rounded-lg bg-pink-50 hover:bg-pink-100 text-pink-700 border border-pink-200 text-xs font-bold flex items-center gap-1 transition-colors"
+                      onClick={function () { askAi('explain_vocab', currentWord, `AI Phân Tích: ${currentWord.kanji || currentWord.kana}`); }}
+                      className="px-2.5 py-1 rounded-lg bg-white hover:bg-pink-50 text-pink-700 border border-pink-200 text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
                       title="Hỏi trợ lý AI về từ này"
                     >
                       <Sparkles size={13} className="text-pink-600" />
@@ -316,11 +297,11 @@ export default function LessonsPage() {
 
                     <button
                       type="button"
-                      onClick={() => toggleFavorite(currentWord.id)}
-                      className={`p-1.5 rounded-lg border transition-colors ${
+                      onClick={function () { toggleFavorite(currentWord.id); }}
+                      className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                         favorites[currentWord.id]
                           ? 'border-amber-300 bg-amber-50 text-amber-500'
-                          : 'border-slate-200 text-slate-400 hover:text-amber-500'
+                          : 'border-slate-200 bg-white text-slate-400 hover:text-amber-500'
                       }`}
                     >
                       <Star size={16} fill={favorites[currentWord.id] ? '#f59e0b' : 'transparent'} />
@@ -329,7 +310,7 @@ export default function LessonsPage() {
                 </div>
 
                 {/* Kanji and Kana Area with Furigana */}
-                <div className="py-4 space-y-2">
+                <div className="relative z-10 py-3 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-center gap-3">
                     <FuriganaWord
                       kanji={currentWord.kanji}
@@ -339,7 +320,7 @@ export default function LessonsPage() {
                       size="5xl"
                     />
                     {currentWord.romaji && (
-                      <span className="px-3.5 py-1.5 rounded-2xl bg-pink-50 text-pink-700 font-mono text-sm sm:text-base font-bold border border-pink-200/80 shadow-xs self-center">
+                      <span className="px-3 py-1 rounded-xl bg-white text-rose-700 font-mono text-sm font-bold border border-pink-200/80 shadow-2xs self-center">
                         {currentWord.romaji}
                       </span>
                     )}
@@ -348,8 +329,8 @@ export default function LessonsPage() {
                   <div className="flex items-center justify-center gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => speakJapanese(currentWord.kanji, currentWord.clean_kana || currentWord.kana)}
-                      className="px-3.5 py-1.5 rounded-full bg-pink-50 hover:bg-pink-100 text-pink-600 flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-bold"
+                      onClick={function () { speakJapanese(currentWord.kanji, currentWord.clean_kana || currentWord.kana); }}
+                      className="px-3.5 py-1.5 rounded-full bg-white hover:bg-pink-50 text-pink-700 border border-pink-200/90 shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer text-xs font-bold"
                       title="Nghe phát âm Tokyo"
                     >
                       <Volume2 size={15} />
@@ -359,20 +340,20 @@ export default function LessonsPage() {
                 </div>
 
                 {/* Meaning Box */}
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80 font-bold text-slate-800 text-base max-w-sm mx-auto">
+                <div className="relative z-10 p-4 rounded-2xl bg-white/95 border border-pink-100 shadow-2xs font-bold text-slate-800 text-base max-w-md mx-auto">
                   {currentWord.clean_vietnamese || currentWord.vietnamese}
                 </div>
 
                 {/* Evaluation Actions */}
-                <div className="pt-2">
-                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-3">
-                    Đánh giá ghi nhớ:
+                <div className="relative z-10 pt-1">
+                  <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block mb-2.5">
+                    Đánh giá ghi nhớ
                   </span>
-                  <div className="grid grid-cols-2 gap-3 max-w-sm mx-auto">
+                  <div className="grid grid-cols-2 gap-3 max-w-md mx-auto">
                     <button
                       type="button"
-                      onClick={() => handleRate('needs_review')}
-                      className="py-3 px-4 rounded-2xl border border-rose-200 bg-rose-50/50 hover:bg-rose-100/70 text-rose-700 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm"
+                      onClick={function () { handleRate('needs_review'); }}
+                      className="min-h-[44px] py-2.5 px-4 rounded-2xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100/80 text-rose-700 font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95 shadow-2xs cursor-pointer"
                     >
                       <RotateCcw size={16} />
                       <span>Cần ôn lại</span>
@@ -380,8 +361,8 @@ export default function LessonsPage() {
 
                     <button
                       type="button"
-                      onClick={() => handleRate('mastered')}
-                      className="py-3 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:from-emerald-500 hover:to-teal-600 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95 shadow-md"
+                      onClick={function () { handleRate('mastered'); }}
+                      className="min-h-[44px] py-2.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-500 hover:brightness-105 text-white font-extrabold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all active:scale-95 shadow-sm cursor-pointer"
                     >
                       <CheckCircle2 size={16} />
                       <span>Đã thành thạo</span>

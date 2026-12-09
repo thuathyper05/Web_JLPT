@@ -1,0 +1,788 @@
+{
+  "n5-2024-07": {
+    "m1_q1": {
+      "mondai": 1,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m1_q1.webp",
+      "opts": []
+    },
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "みどり",
+        "あお",
+        "きいろ",
+        "ちゃいろ"
+      ]
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": null,
+      "opts": [
+        "かようび",
+        "すいようび",
+        "もくようび",
+        "きんようび"
+      ]
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": null,
+      "opts": [
+        "300えん",
+        "500えん",
+        "600えん",
+        "800えん"
+      ]
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m1_q5.webp",
+      "opts": []
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "ノートとペン",
+        "ノートとひるごはん",
+        "ペンとのみもの",
+        "のみものとひるごはん"
+      ]
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m1_q7.webp",
+      "opts": []
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m2_q1.webp",
+      "opts": []
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m2_q2.webp",
+      "opts": []
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m2_q3.webp",
+      "opts": []
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": null,
+      "opts": [
+        "かいしゃのしょくどう",
+        "ラーメンや",
+        "うどんや",
+        "カレーや"
+      ]
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m2_q5.webp",
+      "opts": []
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "だい4かい",
+        "だい5かい",
+        "だい6かい",
+        "だい7かい"
+      ]
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m3_q2.webp",
+      "opts": []
+    },
+    "m3_q3": {
+      "mondai": 3,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m3_q3.webp",
+      "opts": []
+    },
+    "m3_q4": {
+      "mondai": 3,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m3_q4.webp",
+      "opts": []
+    },
+    "m3_q5": {
+      "mondai": 3,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2024-07/listen_m3_q5.webp",
+      "opts": []
+    }
+  },
+  "n5-2021-12": {
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m1_q2.webp",
+      "opts": []
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m1_q3.webp",
+      "opts": []
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m1_q4.webp",
+      "opts": []
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "101 きょうしつ",
+        "102 きょうしつ",
+        "201 きょうしつ",
+        "202 きょうしつ"
+      ]
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "あか",
+        "きいろ",
+        "あお",
+        "くろ"
+      ]
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m1_q7.webp",
+      "opts": []
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m2_q1.webp",
+      "opts": []
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m2_q2.webp",
+      "opts": []
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m2_q3.webp",
+      "opts": []
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m2_q4.webp",
+      "opts": []
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "5がつ 28にち",
+        "5がつ 29にち",
+        "5がつ 30にち",
+        "5がつ 31にち"
+      ]
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m2_q6.webp",
+      "opts": []
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m3_q2.webp",
+      "opts": []
+    },
+    "m3_q3": {
+      "mondai": 3,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m3_q3.webp",
+      "opts": []
+    },
+    "m3_q4": {
+      "mondai": 3,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m3_q4.webp",
+      "opts": []
+    },
+    "m3_q5": {
+      "mondai": 3,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2021-12/listen_m3_q5.webp",
+      "opts": []
+    }
+  },
+  "n5-2018-07": {
+    "m1_q1": {
+      "mondai": 1,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m1_q1.webp",
+      "opts": []
+    },
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m1_q2.webp",
+      "opts": []
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m1_q3.webp",
+      "opts": []
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m1_q4.webp",
+      "opts": []
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "げつようび",
+        "かようび",
+        "もくようび",
+        "きんようび"
+      ]
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "1かいの 3ばん",
+        "2かいの 3ばん",
+        "1かいの 4ばん",
+        "2かいの 4ばん"
+      ]
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m1_q7.webp",
+      "opts": []
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m2_q1.webp",
+      "opts": []
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "ひとり",
+        "ふたり",
+        "さんにん",
+        "よにん"
+      ]
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m2_q3.webp",
+      "opts": []
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m2_q4.webp",
+      "opts": []
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "1じかんはん",
+        "3じかんはん",
+        "5じかん",
+        "6じかん"
+      ]
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "カレー",
+        "ピザ",
+        "すし",
+        "そば"
+      ]
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m3_q2.webp",
+      "opts": []
+    },
+    "m3_q3": {
+      "mondai": 3,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2018-07/listen_m3_q3.webp",
+      "opts": []
+    }
+  },
+  "n5-2017-07": {
+    "m1_q1": {
+      "mondai": 1,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m1_q1.webp",
+      "opts": []
+    },
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "1かい",
+        "2かい",
+        "3かい",
+        "4かい"
+      ]
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m1_q3.webp",
+      "opts": []
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m1_q4.webp",
+      "opts": []
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m1_q5.webp",
+      "opts": []
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m1_q6.webp",
+      "opts": []
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": null,
+      "opts": [
+        "1ばん",
+        "3ばん",
+        "5ばん",
+        "7ばん"
+      ]
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": null,
+      "opts": [
+        "1じかん",
+        "2じかん",
+        "3じかん",
+        "4じかん"
+      ]
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "512-7733",
+        "512-7734",
+        "512-7743",
+        "512-7744"
+      ]
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": null,
+      "opts": [
+        "りょうしん",
+        "あね",
+        "いもうと",
+        "おとうと"
+      ]
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": null,
+      "opts": [
+        "しょくどう",
+        "きっさてん",
+        "パンや",
+        "きょうしつ"
+      ]
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "くろい ボールペン",
+        "あかい ボールペン",
+        "くろい えんぴつ",
+        "あかい えんぴつ"
+      ]
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "こうえん",
+        "えき",
+        "きっさてん",
+        "レストラン"
+      ]
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2017-07/listen_m3_q2.webp",
+      "opts": []
+    }
+  },
+  "n5-2013-07": {
+    "m1_q1": {
+      "mondai": 1,
+      "num": 1,
+      "image": null,
+      "opts": [
+        "ホテル",
+        "こうえん",
+        "がっこう",
+        "えき"
+      ]
+    },
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m1_q2.webp",
+      "opts": []
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m1_q3.webp",
+      "opts": []
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m1_q4.webp",
+      "opts": []
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m1_q5.webp",
+      "opts": []
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m1_q6.webp",
+      "opts": []
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": null,
+      "opts": [
+        "1 ばん",
+        "2 ばん",
+        "3 ばん",
+        "4 ばん"
+      ]
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": null,
+      "opts": [
+        "おにいいさん",
+        "おねえさん",
+        "おとうさん",
+        "おかあさん"
+      ]
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "げつようび",
+        "かようび",
+        "すいようび",
+        "もくようび"
+      ]
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": null,
+      "opts": [
+        "げんかん",
+        "だいどころ",
+        "トイレ",
+        "にわ"
+      ]
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": null,
+      "opts": [
+        "1 かい",
+        "2 かい",
+        "8 かい",
+        "10 かい"
+      ]
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m2_q5.webp",
+      "opts": []
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "7:20",
+        "7:55",
+        "8:05",
+        "8:20"
+      ]
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2013-07/listen_m3_q2.webp",
+      "opts": []
+    }
+  },
+  "n5-2012-12": {
+    "m1_q1": {
+      "mondai": 1,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m1_q1.webp",
+      "opts": []
+    },
+    "m1_q2": {
+      "mondai": 1,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m1_q2.webp",
+      "opts": []
+    },
+    "m1_q3": {
+      "mondai": 1,
+      "num": 3,
+      "image": null,
+      "opts": [
+        "テレビと エアコン",
+        "テレビと でんき",
+        "エアコンと でんき",
+        "テレビと エアコンと でんき"
+      ]
+    },
+    "m1_q4": {
+      "mondai": 1,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m1_q4.webp",
+      "opts": []
+    },
+    "m1_q5": {
+      "mondai": 1,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "げつようびの 3じ",
+        "げつようびの 3じはん",
+        "かようびの 3じ",
+        "かようびの 3じはん"
+      ]
+    },
+    "m1_q6": {
+      "mondai": 1,
+      "num": 6,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m1_q6.webp",
+      "opts": []
+    },
+    "m1_q7": {
+      "mondai": 1,
+      "num": 7,
+      "image": null,
+      "opts": [
+        "1かいの きょうしつ",
+        "2かいの きょうしつ",
+        "3かいの きょうしつ",
+        "4かいの きょうしつ"
+      ]
+    },
+    "m2_q1": {
+      "mondai": 2,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m2_q1.webp",
+      "opts": []
+    },
+    "m2_q2": {
+      "mondai": 2,
+      "num": 2,
+      "image": null,
+      "opts": [
+        "あつい コーヒー",
+        "つめたい コーヒー",
+        "あつい おちゃ",
+        "つめたい おちゃ"
+      ]
+    },
+    "m2_q3": {
+      "mondai": 2,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m2_q3.webp",
+      "opts": []
+    },
+    "m2_q4": {
+      "mondai": 2,
+      "num": 4,
+      "image": null,
+      "opts": [
+        "えいがかん",
+        "もんの まえ",
+        "しょくどう",
+        "きょうしつ"
+      ]
+    },
+    "m2_q5": {
+      "mondai": 2,
+      "num": 5,
+      "image": null,
+      "opts": [
+        "17 ページ",
+        "18 ページ",
+        "19 ページ",
+        "20 ページ"
+      ]
+    },
+    "m2_q6": {
+      "mondai": 2,
+      "num": 6,
+      "image": null,
+      "opts": [
+        "ごせん 9じ ～ ごご 6じ",
+        "ごせん 9じ ～ ごご 10じ",
+        "ごせん 10じ ～ ごご 6じ",
+        "ごせん 10じ ～ ごご 10じ"
+      ]
+    },
+    "m3_q1": {
+      "mondai": 3,
+      "num": 1,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m3_q1.webp",
+      "opts": []
+    },
+    "m3_q2": {
+      "mondai": 3,
+      "num": 2,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m3_q2.webp",
+      "opts": []
+    },
+    "m3_q3": {
+      "mondai": 3,
+      "num": 3,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m3_q3.webp",
+      "opts": []
+    },
+    "m3_q4": {
+      "mondai": 3,
+      "num": 4,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m3_q4.webp",
+      "opts": []
+    },
+    "m3_q5": {
+      "mondai": 3,
+      "num": 5,
+      "image": "/jlpt-exams/n5/n5-2012-12/listen_m3_q5.webp",
+      "opts": []
+    }
+  }
+}

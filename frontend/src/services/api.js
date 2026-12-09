@@ -14,23 +14,32 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
-// Active audio stream and utterance references to prevent GC cutoff
+// Active audio stream, session token and utterance references to prevent GC cutoff & overlapping
 let activeAudio = null;
 let currentUtterance = null;
+let speechSessionId = 0;
+let pendingSpeechTimer = null;
 
 // Stop any active speech or audio playback
-export const stopSpeaking = () => {
+export const stopSpeaking = function () {
+  speechSessionId += 1;
+  if (pendingSpeechTimer) {
+    clearTimeout(pendingSpeechTimer);
+    pendingSpeechTimer = null;
+  }
   if (activeAudio) {
     try {
+      activeAudio.onended = null;
+      activeAudio.onerror = null;
       activeAudio.pause();
       activeAudio.currentTime = 0;
-    } catch {}
+    } catch (e) {}
     activeAudio = null;
   }
   if (typeof window !== 'undefined' && window.speechSynthesis) {
     try {
       window.speechSynthesis.cancel();
-    } catch {}
+    } catch (e) {}
     currentUtterance = null;
   }
 };
@@ -147,74 +156,129 @@ export const splitBilingualText = (raw) => {
   return merged;
 };
 
-// Bilingual Speech Engine: Pronounces Japanese phrases with Tokyo TTS and Vietnamese with Vietnamese TTS
-export const speakBilingualText = (text, onEndCallback = null) => {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return;
+// Chia văn bản dài thành các đoạn <= 140 ký tự theo dấu câu để /api/tts không bao giờ bị lỗi giới hạn 200 ký tự
+function splitTextChunks(text, maxLen) {
+  const limit = maxLen || 140;
+  if (!text) return [];
+  if (text.length <= limit) return [text];
+  const rawParts = text.split(/(?<=[。！？.!?\n])/g);
+  const chunks = [];
+  let buf = '';
+  for (let i = 0; i < rawParts.length; i++) {
+    const part = rawParts[i].trim();
+    if (!part) continue;
+    if ((buf + ' ' + part).trim().length <= limit) {
+      buf = (buf ? buf + ' ' + part : part);
+    } else {
+      if (buf) chunks.push(buf);
+      if (part.length <= limit) {
+        buf = part;
+      } else {
+        for (let k = 0; k < part.length; k += limit) {
+          chunks.push(part.slice(k, k + limit));
+        }
+        buf = '';
+      }
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks;
+}
+
+// Phát 1 đoạn qua /api/tts MP3 (có xử lý cả onerror lẫn play().catch() và tự dự phòng Web Speech)
+function playTtsChunk(chunkText, langCode, rate, mySessionId, onDone) {
+  if (mySessionId !== speechSessionId) return;
+
+  let finished = false;
+  function completeOnce() {
+    if (finished) return;
+    finished = true;
+    if (activeAudio) {
+      activeAudio.onended = null;
+      activeAudio.onerror = null;
+      activeAudio = null;
+    }
+    if (onDone && mySessionId === speechSessionId) onDone();
+  }
+
+  function triggerFallback() {
+    if (finished || mySessionId !== speechSessionId) return;
+    finished = true;
+    if (activeAudio) {
+      try {
+        activeAudio.onended = null;
+        activeAudio.onerror = null;
+        activeAudio.pause();
+      } catch (e) {}
+      activeAudio = null;
+    }
+    fallbackSpeechSynthesis(chunkText, rate, langCode === 'vi' ? 'vi-VN' : 'ja-JP', mySessionId, onDone);
+  }
 
   try {
-    window.speechSynthesis.cancel();
-    const segments = splitBilingualText(text);
-    if (segments.length === 0) {
-      if (onEndCallback) onEndCallback();
-      return;
+    const audioUrl = '/api/tts?text=' + encodeURIComponent(chunkText) + '&lang=' + encodeURIComponent(langCode || 'ja');
+    const audio = new Audio(audioUrl);
+    activeAudio = audio;
+
+    if (rate && rate !== 1.0) {
+      audio.playbackRate = Math.max(0.7, Math.min(1.5, rate));
     }
 
-    const voices = cachedVoices.length > 0 ? cachedVoices : window.speechSynthesis.getVoices();
-    const jaVoices = voices.filter((v) => v.lang === 'ja-JP' || v.lang === 'ja_JP' || v.lang.startsWith('ja'));
-    const viVoices = voices.filter((v) => v.lang === 'vi-VN' || v.lang === 'vi_VN' || v.lang.startsWith('vi'));
+    audio.onended = completeOnce;
+    audio.onerror = triggerFallback;
 
-    const preferredJaVoice = jaVoices.find((v) =>
-      v.name.includes('Google') ||
-      v.name.includes('Nanami') ||
-      v.name.includes('Kyoko') ||
-      v.name.includes('Ayumi') ||
-      v.name.includes('Haruka')
-    ) || jaVoices[0];
-
-    const preferredViVoice = viVoices.find((v) =>
-      v.name.includes('Google') ||
-      v.name.includes('An') ||
-      v.name.includes('HoaiMy') ||
-      v.name.includes('Linh')
-    ) || viVoices[0];
-
-    segments.forEach((seg, index) => {
-      const utterance = new SpeechSynthesisUtterance(seg.text);
-      if (seg.lang === 'ja-JP') {
-        utterance.lang = 'ja-JP';
-        utterance.rate = 0.88;
-        utterance.pitch = 1.0;
-        if (preferredJaVoice) utterance.voice = preferredJaVoice;
-      } else {
-        utterance.lang = 'vi-VN';
-        utterance.rate = 1.0;
-        utterance.pitch = 1.0;
-        if (preferredViVoice) utterance.voice = preferredViVoice;
-      }
-
-      if (index === segments.length - 1) {
-        utterance.onend = () => {
-          if (onEndCallback) onEndCallback();
-        };
-        utterance.onerror = () => {
-          if (onEndCallback) onEndCallback();
-        };
-      }
-
-      window.speechSynthesis.speak(utterance);
-    });
+    const playPromise = audio.play();
+    if (playPromise !== undefined) {
+      playPromise.catch(triggerFallback);
+    }
   } catch (err) {
-    console.warn('Bilingual speech synthesis error:', err);
-    if (onEndCallback) onEndCallback();
+    triggerFallback();
   }
-};
+}
 
-// Native Studio-Quality Tokyo Japanese Audio & Speech Synthesis Engine
-// Combines official Google Tokyo MP3 audio stream with robust offline Web Speech fallback
-export const speakJapanese = (text, kanaAlternative = null, rate = 1.0) => {
+// Bilingual Speech Engine: Phát tuần tự từng đoạn Nhật (/api/tts) và Việt (Web Speech / /api/tts)
+export const speakBilingualText = function (text, onEndCallback = null) {
   if (typeof window === 'undefined') return;
 
   stopSpeaking();
+  const mySessionId = speechSessionId;
+  const segments = splitBilingualText(text);
+  if (segments.length === 0) {
+    if (onEndCallback) onEndCallback();
+    return;
+  }
+
+  const queue = [];
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    const parts = splitTextChunks(seg.text, 140);
+    for (let j = 0; j < parts.length; j++) {
+      queue.push({ lang: seg.lang === 'ja-JP' ? 'ja' : 'vi', text: parts[j] });
+    }
+  }
+
+  let idx = 0;
+  function playNext() {
+    if (mySessionId !== speechSessionId) return;
+    if (idx >= queue.length) {
+      if (onEndCallback) onEndCallback();
+      return;
+    }
+    const item = queue[idx];
+    idx += 1;
+    playTtsChunk(item.text, item.lang, item.lang === 'ja' ? 0.92 : 1.02, mySessionId, playNext);
+  }
+
+  playNext();
+};
+
+// Native Studio-Quality Tokyo Japanese Audio & Speech Synthesis Engine
+// Tự động chia đoạn khi câu hội thoại dài > 140 ký tự, có dự phòng Web Speech chống lỗi im tiếng Chrome/Windows
+export const speakJapanese = function (text, kanaAlternative = null, rate = 1.0) {
+  if (typeof window === 'undefined') return;
+
+  stopSpeaking();
+  const mySessionId = speechSessionId;
 
   let actualKana = kanaAlternative;
   let actualRate = rate;
@@ -224,16 +288,13 @@ export const speakJapanese = (text, kanaAlternative = null, rate = 1.0) => {
     actualKana = null;
   }
 
-  // Pre-process and clean text
   let raw = (actualKana || text || '').toString().trim();
   if (!raw) return;
 
-  // If text is a full sentence with Kanji, prefer sentence context for natural intonation
   if (text && (text.includes('。') || text.includes('、') || text.length > 15)) {
     raw = text.toString().trim();
   }
 
-  // Clean brackets, parentheses, notes and markdown
   let clean = raw
     .replace(/[［\[］\]]/g, '')
     .replace(/\([^\)]*\)/g, '')
@@ -243,78 +304,85 @@ export const speakJapanese = (text, kanaAlternative = null, rate = 1.0) => {
     .replace(/\s+/g, ' ')
     .trim();
 
-  // Handle special isolated grammatical particle readings
   if (clean === 'は') clean = 'わ';
   else if (clean === 'へ') clean = 'え';
   else if (clean === 'を') clean = 'お';
 
   if (!clean) return;
 
-  // Primary: Native Studio Tokyo Japanese Audio via /api/tts
-  try {
-    const audioUrl = `/api/tts?text=${encodeURIComponent(clean)}&lang=ja`;
-    const audio = new Audio(audioUrl);
-    activeAudio = audio;
-
-    if (actualRate && actualRate !== 1.0) {
-      audio.playbackRate = Math.max(0.7, Math.min(1.5, actualRate));
-    }
-
-    const playPromise = audio.play();
-    if (playPromise !== undefined) {
-      playPromise.catch((err) => {
-        // Fallback to Web Speech API if audio stream blocked or device is offline
-        fallbackSpeechSynthesis(clean, actualRate);
-      });
-    }
-  } catch (err) {
-    fallbackSpeechSynthesis(clean, actualRate);
+  const chunks = splitTextChunks(clean, 140);
+  let idx = 0;
+  function playNextChunk() {
+    if (mySessionId !== speechSessionId || idx >= chunks.length) return;
+    const chunk = chunks[idx];
+    idx += 1;
+    playTtsChunk(chunk, 'ja', actualRate || 1.0, mySessionId, playNextChunk);
   }
+
+  playNextChunk();
 };
 
-// Robust Web Speech API fallback with garbage collection protection
-function fallbackSpeechSynthesis(text, rate = 0.9) {
-  if (typeof window === 'undefined' || !window.speechSynthesis) return;
+// Robust Web Speech API fallback (tránh lỗi Chrome/Edge Windows nuốt tiếng sau cancel() bằng delay 55ms + resume())
+function fallbackSpeechSynthesis(text, rate, bcp47Lang, mySessionId, onDone) {
+  if (typeof window === 'undefined' || !window.speechSynthesis) {
+    if (onDone && mySessionId === speechSessionId) onDone();
+    return;
+  }
 
   try {
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    currentUtterance = utterance; // Prevent garbage collection mid-speech in Chrome
+    pendingSpeechTimer = setTimeout(function () {
+      pendingSpeechTimer = null;
+      if (mySessionId !== speechSessionId) return;
 
-    utterance.lang = 'ja-JP';
-    utterance.rate = rate || 0.9;
-    utterance.pitch = 1.0;
+      const utterance = new SpeechSynthesisUtterance(text);
+      currentUtterance = utterance;
 
-    const voices = cachedVoices.length > 0 ? cachedVoices : window.speechSynthesis.getVoices();
-    const jaVoices = voices.filter(
-      (v) => v.lang === 'ja-JP' || v.lang === 'ja_JP' || v.lang.startsWith('ja')
-    );
-    const preferredVoice =
-      jaVoices.find(
-        (v) =>
-          v.name.includes('Natural') ||
-          v.name.includes('Google') ||
-          v.name.includes('Nanami') ||
-          v.name.includes('Kyoko') ||
-          v.name.includes('Ayumi') ||
-          v.name.includes('Haruka') ||
-          v.name.includes('Otoya')
-      ) || jaVoices[0];
+      const targetLang = bcp47Lang || 'ja-JP';
+      utterance.lang = targetLang;
+      utterance.rate = rate || 0.92;
+      utterance.pitch = 1.0;
 
-    if (preferredVoice) {
-      utterance.voice = preferredVoice;
-    }
+      const voices = cachedVoices.length > 0 ? cachedVoices : window.speechSynthesis.getVoices();
+      const prefix = targetLang.slice(0, 2);
+      const matchingVoices = voices.filter(function (v) {
+        return v.lang === targetLang || v.lang.startsWith(prefix);
+      });
+      const preferredVoice =
+        matchingVoices.find(function (v) {
+          return (
+            v.name.includes('Natural') ||
+            v.name.includes('Google') ||
+            v.name.includes('Nanami') ||
+            v.name.includes('Kyoko') ||
+            v.name.includes('Ayumi') ||
+            v.name.includes('Haruka') ||
+            v.name.includes('HoaiMy') ||
+            v.name.includes('An')
+          );
+        }) || matchingVoices[0];
 
-    utterance.onend = () => {
-      currentUtterance = null;
-    };
-    utterance.onerror = () => {
-      currentUtterance = null;
-    };
+      if (preferredVoice) {
+        utterance.voice = preferredVoice;
+      }
 
-    window.speechSynthesis.speak(utterance);
+      utterance.onend = function () {
+        currentUtterance = null;
+        if (onDone && mySessionId === speechSessionId) onDone();
+      };
+      utterance.onerror = function () {
+        currentUtterance = null;
+        if (onDone && mySessionId === speechSessionId) onDone();
+      };
+
+      try {
+        window.speechSynthesis.resume();
+      } catch (e) {}
+      window.speechSynthesis.speak(utterance);
+    }, 55);
   } catch (e) {
     console.warn('SpeechSynthesis fallback error:', e);
+    if (onDone && mySessionId === speechSessionId) onDone();
   }
 }
 

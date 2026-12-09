@@ -206,28 +206,28 @@ export default function AiSenseiPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* ── 1. HEADER BANNER ── */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/50 font-jp font-black text-8xl pointer-events-none select-none">
-          知
+    <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto pb-16 page-reveal">
+      {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            AI Sensei
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Hỏi đáp tiếng Nhật, phân tích ngữ pháp và lập lộ trình học
+          </p>
         </div>
 
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider mb-2.5">
-            <Sparkles size={13} className="text-pink-600" />
-            <span>TRỢ LÝ THÔNG MINH - AI SENSEI</span>
-          </div>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-extrabold text-slate-800">
+          <Sparkles size={14} className="text-pink-600" />
+          <span>Trực tuyến 24/7</span>
+        </span>
+      </div>
 
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug mb-1.5">
-            Trợ Lý AI Gia Sư Tiếng Nhật
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl mb-4">
-            Đồng hành cùng bạn 24/7: Giải đáp thắc mắc ngữ pháp, phân tích câu tùy ý, lập lộ trình cá nhân hóa và luyện đàm thoại tự nhiên.
-          </p>
-
+      <div className="ui-toolbar">
+        <div className="ui-seg-group no-scrollbar">
           {/* Mode Switcher */}
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-pink-50">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => { sounds.playFlip(); setActiveMode('chat'); }}

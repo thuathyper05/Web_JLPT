@@ -1,10 +1,51 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { aiService } from '../services/api';
 import { sounds } from '../services/sounds';
-import { Sparkles, MessageSquare, X, Send, Bot, User, CornerDownLeft } from 'lucide-react';
+import { X, Send } from 'lucide-react';
+
+// Bong bóng Trợ lý AI Robot Anime HYPER góc dưới phải: chỉ hiển thị hình linh vật không chữ + hiệu ứng chuyển động cao cấp
+// ZERO ARROWS RULE: Tuyệt đối không dùng ký tự mũi tên
+
+function RobotMascotFallback() {
+  return (
+    <svg viewBox="0 0 100 100" className="w-full h-full" aria-hidden="true">
+      <defs>
+        <linearGradient id="botBg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#fdf2f8" />
+          <stop offset="100%" stopColor="#fbcfe8" />
+        </linearGradient>
+        <linearGradient id="botHead" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#ffffff" />
+          <stop offset="100%" stopColor="#f1f5f9" />
+        </linearGradient>
+      </defs>
+      <circle cx="50" cy="50" r="50" fill="url(#botBg)" />
+      {/* Vai & thân trên robot */}
+      <path d="M22 96 C22 72 34 66 50 66 C66 66 78 72 78 96 Z" fill="#ec4899" />
+      <path d="M34 96 C34 78 40 73 50 73 C60 73 66 78 66 96 Z" fill="#ffffff" />
+      {/* Tai nghe công nghệ */}
+      <rect x="16" y="34" width="9" height="22" rx="4" fill="#db2777" />
+      <rect x="75" y="34" width="9" height="22" rx="4" fill="#db2777" />
+      {/* Đầu robot anime */}
+      <rect x="22" y="20" width="56" height="46" rx="20" fill="url(#botHead)" stroke="#f472b6" strokeWidth="2.5" />
+      {/* Băng đô Nhật Bản + Hoa anh đào */}
+      <path d="M24 31 Q50 24 76 31" fill="none" stroke="#db2777" strokeWidth="4" strokeLinecap="round" />
+      <circle cx="67" cy="25" r="5" fill="#f472b6" />
+      <circle cx="67" cy="25" r="2" fill="#fef08a" />
+      {/* Kính mặt robot anime + đôi mắt phát sáng */}
+      <rect x="29" y="35" width="42" height="22" rx="10" fill="#0f172a" />
+      <ellipse cx="41" cy="45" rx="4.2" ry="5.5" fill="#38bdf8" />
+      <ellipse cx="59" cy="45" rx="4.2" ry="5.5" fill="#38bdf8" />
+      <circle cx="42.5" cy="43" r="1.5" fill="#ffffff" />
+      <circle cx="60.5" cy="43" r="1.5" fill="#ffffff" />
+      <path d="M46 52 Q50 55 54 52" fill="none" stroke="#f472b6" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 export default function AiChatBubble() {
   const [isOpen, setIsOpen] = useState(false);
+  const [imgError, setImgError] = useState(false);
   const [messages, setMessages] = useState([
     {
       sender: 'ai',
@@ -15,88 +56,96 @@ export default function AiChatBubble() {
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  useEffect(() => {
-    if (isOpen) {
-      scrollToBottom();
+  useEffect(function () {
+    if (isOpen && messagesEndRef.current) {
+      messagesEndRef.current.scrollIntoView({ behavior: 'smooth' });
     }
   }, [messages, isOpen]);
 
-  const handleSend = async (textToSend) => {
+  async function handleSend(textToSend) {
     const q = textToSend || input;
     if (!q.trim() || loading) return;
 
     sounds.playFlip();
     const userMsg = { sender: 'user', text: q };
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages(function (prev) { return prev.concat([userMsg]); });
     setInput('');
     setLoading(true);
 
     try {
       const res = await aiService.query({ action: 'chat', prompt: q });
-      const aiReply = res.data?.data?.explanation || res.data?.data?.reply || res.data?.data?.nuance || res.data?.data?.answer;
-      if (res.data?.success && aiReply) {
+      const d = res && res.data && res.data.data;
+      const aiReply = d && (d.explanation || d.reply || d.nuance || d.answer);
+      if (res && res.data && res.data.success && aiReply) {
         sounds.playCorrect();
-        setMessages((prev) => [
-          ...prev,
-          {
-            sender: 'ai',
-            text: aiReply,
-            suggestions: res.data.data?.suggestions
-          }
-        ]);
+        setMessages(function (prev) {
+          return prev.concat([{ sender: 'ai', text: aiReply, suggestions: d.suggestions }]);
+        });
       } else {
-        throw new Error();
+        throw new Error('empty');
       }
-    } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
+    } catch (e) {
+      setMessages(function (prev) {
+        return prev.concat([{
           sender: 'ai',
-          text: 'AI Sensei đã ghi nhận câu hỏi của bạn. Trong tiếng Nhật, bí quyết quan trọng nhất là nắm vững mẫu câu cơ bản, luyện tập nghe nói thường xuyên và ghi nhớ từ vựng theo cụm ngữ cảnh. Bạn có thể nhấn vào nút "Hỏi Trợ Lý AI" ở bất kỳ từ vựng nào trên bài học để xem phân tích chi tiết nhé!'
-        }
-      ]);
+          text: 'AI Sensei đã ghi nhận câu hỏi của bạn. Hãy thử hỏi chi tiết về 1 từ vựng, mẫu ngữ pháp hoặc chữ Kanji cụ thể để Sensei phân tích kỹ nhất nhé!'
+        }]);
+      });
     } finally {
       setLoading(false);
     }
-  };
+  }
 
   return (
     <>
-      {/* Floating Trigger Button: Positioned comfortably 26px+ above mobile bottom bar to never overlap 'Thêm' menu */}
-      <div className="fixed right-3.5 sm:right-5 lg:right-6 bottom-[calc(env(safe-area-inset-bottom,0px)+86px)] lg:bottom-6 z-40">
+      {/* Bong bóng Trợ lý AI tách nền trong suốt: KHÔNG viền tròn, chuyển động bay nổi + phát sáng liên tục không cần rê chuột */}
+      <div className="fixed right-3 sm:right-5 bottom-[calc(env(safe-area-inset-bottom,0px)+82px)] lg:bottom-5 z-40">
         <button
           type="button"
-          onClick={() => { sounds.playFlip(); setIsOpen(!isOpen); }}
-          className="group relative flex items-center justify-center sm:justify-start gap-2 w-11 h-11 sm:w-auto sm:h-auto sm:px-4 sm:py-3 rounded-full bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 text-white font-bold text-xs shadow-lotus-lg hover:scale-105 active:scale-95 transition-all cursor-pointer ring-2 ring-white/80"
+          onClick={function () {
+            sounds.playFlip();
+            setIsOpen(!isOpen);
+          }}
           aria-label="Mở Trợ lý AI Sensei"
-          title="Trợ lý AI Sensei 24/7"
+          title="AI Sensei HYPER"
+          className="ai-bubble-round ai-mascot-alive relative w-16 h-16 sm:w-20 sm:h-20 p-0 bg-transparent border-0 shadow-none hover:scale-110 active:scale-95 transition-transform duration-300 cursor-pointer flex items-center justify-center focus:outline-none"
         >
-          <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/20 flex items-center justify-center animate-pulse">
-            <Sparkles size={13} className="text-white" />
-          </div>
-          <span className="hidden sm:inline tracking-tight font-extrabold">Hỏi Trợ Lý AI</span>
-          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 absolute top-0.5 right-0.5 ring-2 ring-white" />
+          {!imgError ? (
+            <img
+              src="/ai-sensei-mascot-nobg.png"
+              alt="AI Sensei HYPER"
+              onError={function () { setImgError(true); }}
+              className="w-full h-full object-contain select-none pointer-events-none"
+            />
+          ) : (
+            <RobotMascotFallback />
+          )}
         </button>
       </div>
 
-      {/* Expanded Chat Drawer / Popover Window */}
+      {/* Khung chat mở rộng */}
       {isOpen && (
         <div
-          className="fixed right-3 sm:right-5 lg:right-6 bottom-[calc(env(safe-area-inset-bottom,0px)+80px)] lg:bottom-20 z-50 w-[calc(100vw-24px)] sm:w-96 bg-white rounded-3xl shadow-2xl border border-pink-100 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4"
-          style={{ height: 'min(480px, calc(100dvh - env(safe-area-inset-bottom, 0px) - 100px))', maxHeight: 'calc(100dvh - env(safe-area-inset-bottom, 0px) - 100px)' }}
+          className="fixed right-3 sm:right-6 bottom-[calc(env(safe-area-inset-bottom,0px)+150px)] lg:bottom-24 z-50 w-[calc(100vw-24px)] sm:w-96 bg-white rounded-2xl shadow-2xl border border-pink-100 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4"
+          style={{ height: 'min(480px, calc(100dvh - env(safe-area-inset-bottom, 0px) - 160px))' }}
         >
           {/* Header */}
           <div className="bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 px-4 py-3 text-white flex items-center justify-between shadow-sm">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-white/20 flex items-center justify-center">
-                <Bot size={18} className="text-white" />
-              </div>
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-white/80 bg-pink-50 shrink-0">
+                {!imgError ? (
+                  <img
+                    src="/ai-sensei-mascot.jpg"
+                    alt="AI Sensei"
+                    onError={function () { setImgError(true); }}
+                    className="w-full h-full object-cover object-top"
+                  />
+                ) : (
+                  <RobotMascotFallback />
+                )}
+              </span>
               <div>
-                <h5 className="font-extrabold text-sm mb-0 text-white">AI Sensei</h5>
+                <h5 className="font-extrabold text-sm mb-0 text-white">AI Sensei HYPER</h5>
                 <span className="text-[10.5px] text-pink-100 block -mt-0.5">
                   Gia sư tiếng Nhật thông minh 24/7
                 </span>
@@ -104,59 +153,64 @@ export default function AiChatBubble() {
             </div>
             <button
               type="button"
-              onClick={() => setIsOpen(false)}
-              className="text-white/80 hover:text-white p-1 rounded-full hover:bg-white/10 cursor-pointer"
+              aria-label="Đóng khung chat"
+              onClick={function () { setIsOpen(false); }}
+              className="text-white/80 hover:text-white p-1.5 hover:bg-white/10 cursor-pointer"
             >
               <X size={18} />
             </button>
           </div>
 
-          {/* Messages Scroll Area */}
-          <div className="flex-1 p-3.5 overflow-y-auto space-y-3 bg-pink-50/20">
-            {messages.map((m, idx) => (
-              <div
-                key={idx}
-                className={`flex gap-2 ${m.sender === 'user' ? 'justify-end' : 'justify-start'}`}
-              >
-                {m.sender === 'ai' && (
-                  <div className="w-6 h-6 rounded-full bg-pink-600 text-white flex items-center justify-center shrink-0 mt-0.5 text-xs font-bold">
-                    AI
-                  </div>
-                )}
+          {/* Messages */}
+          <div className="flex-1 min-h-0 p-3.5 overflow-y-auto space-y-3 bg-pink-50/20">
+            {messages.map(function (m, idx) {
+              return (
                 <div
-                  className={`max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
-                    m.sender === 'user'
-                      ? 'bg-gradient-to-r from-pink-600 to-rose-500 text-white rounded-tr-sm shadow-sm'
-                      : 'bg-white text-slate-800 border border-pink-100/80 rounded-tl-sm shadow-sm'
-                  }`}
+                  key={idx}
+                  className={'flex gap-2 ' + (m.sender === 'user' ? 'justify-end' : 'justify-start')}
                 >
-                  <p className="mb-0 whitespace-pre-line">{m.text}</p>
-
-                  {/* Suggestion Chips */}
-                  {m.suggestions && m.suggestions.length > 0 && (
-                    <div className="mt-2.5 pt-2 border-t border-pink-50 flex flex-wrap gap-1.5">
-                      {m.suggestions.map((sug, sIdx) => (
-                        <button
-                          key={sIdx}
-                          type="button"
-                          onClick={() => handleSend(sug)}
-                          className="px-2 py-1 rounded-lg bg-pink-50 hover:bg-pink-100 text-pink-700 text-[10.5px] font-semibold border border-pink-200/50 transition-colors text-left cursor-pointer"
-                        >
-                          {sug}
-                        </button>
-                      ))}
-                    </div>
+                  {m.sender === 'ai' && (
+                    <span className="w-6 h-6 rounded-full overflow-hidden bg-pink-100 ring-1 ring-pink-200 shrink-0 mt-0.5">
+                      {!imgError ? (
+                        <img src="/ai-sensei-mascot.jpg" alt="AI" className="w-full h-full object-cover object-top" />
+                      ) : (
+                        <RobotMascotFallback />
+                      )}
+                    </span>
                   )}
+                  <div
+                    className={
+                      'max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ' +
+                      (m.sender === 'user'
+                        ? 'bg-gradient-to-r from-pink-600 to-rose-500 text-white rounded-tr-sm shadow-sm'
+                        : 'bg-white text-slate-800 border border-pink-100/80 rounded-tl-sm shadow-sm')
+                    }
+                  >
+                    <p className="mb-0 whitespace-pre-line">{m.text}</p>
+                    {m.suggestions && m.suggestions.length > 0 && (
+                      <div className="mt-2.5 pt-2 border-t border-pink-50 flex flex-wrap gap-1.5">
+                        {m.suggestions.map(function (sug, sIdx) {
+                          return (
+                            <button
+                              key={sIdx}
+                              type="button"
+                              onClick={function () { handleSend(sug); }}
+                              className="px-2 py-1 bg-pink-50 hover:bg-pink-100 text-pink-700 text-[10.5px] font-semibold border border-pink-200/50 transition-colors text-left cursor-pointer"
+                            >
+                              {sug}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
 
             {loading && (
               <div className="flex gap-2 items-center">
-                <div className="w-6 h-6 rounded-full bg-pink-600 text-white flex items-center justify-center shrink-0 text-xs font-bold">
-                  AI
-                </div>
-                <div className="bg-white border border-pink-100 px-3 py-2 rounded-2xl rounded-tl-sm shadow-sm text-xs text-pink-600 font-semibold flex items-center gap-1.5">
+                <div className="bg-white border border-pink-100 px-3 py-2 rounded-2xl shadow-sm text-xs text-pink-600 font-semibold flex items-center gap-1.5">
                   <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-bounce" />
                   <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-bounce [animation-delay:0.2s]" />
                   <span className="w-1.5 h-1.5 rounded-full bg-pink-500 animate-bounce [animation-delay:0.4s]" />
@@ -166,22 +220,22 @@ export default function AiChatBubble() {
             <div ref={messagesEndRef} />
           </div>
 
-          {/* Input Box */}
+          {/* Input */}
           <form
-            onSubmit={(e) => { e.preventDefault(); handleSend(); }}
+            onSubmit={function (e) { e.preventDefault(); handleSend(); }}
             className="p-2.5 border-t border-pink-100 bg-white flex items-center gap-2"
           >
             <input
               type="text"
               placeholder="Hỏi về từ vựng, ngữ pháp, kanji..."
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              className="flex-1 px-3.5 py-2 rounded-xl bg-pink-50/50 border border-pink-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500 focus:bg-white transition-all"
+              onChange={function (e) { setInput(e.target.value); }}
+              className="flex-1 px-3.5 py-2 rounded-lg bg-pink-50/50 border border-pink-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500 focus:bg-white transition-all"
             />
             <button
               type="submit"
               disabled={!input.trim() || loading}
-              className="w-8 h-8 rounded-xl bg-gradient-to-r from-pink-600 to-rose-500 text-white flex items-center justify-center shadow-lotus-sm disabled:opacity-40 transition-transform active:scale-95 cursor-pointer"
+              className="w-9 h-9 bg-gradient-to-r from-pink-600 to-rose-500 text-white flex items-center justify-center shadow-lotus-sm disabled:opacity-40 transition-transform active:scale-95 cursor-pointer"
             >
               <Send size={14} />
             </button>

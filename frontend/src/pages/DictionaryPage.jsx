@@ -114,32 +114,31 @@ export default function DictionaryPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* ── 1. HEADER BANNER ── */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/50 font-jp font-black text-8xl pointer-events-none select-none">
-          辞
+    <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto pb-16 page-reveal">
+      {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            Từ điển tiếng Nhật
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Tra cứu theo Kanji, Hiragana, Romaji hoặc nghĩa tiếng Việt
+          </p>
         </div>
 
-        <div className="relative z-10 space-y-4">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider border border-pink-100">
-            <Search size={13} className="text-pink-600" />
-            <span>TRA CỨU TOÀN DIỆN - 1.512 TỪ VỰNG N5</span>
-          </div>
+        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-slate-200 shadow-2xs text-xs font-extrabold text-slate-800">
+          <Search size={14} className="text-pink-600" />
+          <span>{filteredWords.length} từ</span>
+        </span>
+      </div>
 
-          <div>
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug mb-1">
-              Từ Điển & Tra Cứu Từ Vựng N5
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 max-w-2xl mb-0">
-              Tra cứu nhanh theo chữ Hán, Hiragana, Romaji hoặc nghĩa tiếng Việt. Tích hợp phân tích sắc thái ngữ cảnh và mẹo nhớ từ AI Sensei.
-            </p>
-          </div>
-
+      {/* Thanh tìm kiếm & gợi ý chủ đề gọn */}
+      <div className="ui-card p-4 sm:p-5">
+        <div className="space-y-4">
           {/* AI Smart Topics Suggestion Chips */}
-          <div className="pt-2">
-            <span className="text-[10.5px] font-extrabold text-slate-400 uppercase tracking-wider block mb-2">
-              GỢI Ý CHỦ ĐỀ THÔNG MINH TỪ AI:
+          <div>
+            <span className="text-[11px] font-bold text-slate-400 block mb-2">
+              Gợi ý chủ đề AI
             </span>
             <div className="flex flex-wrap gap-2">
               {aiSmartTopics.map((topic) => {

@@ -4,7 +4,7 @@ import StudyHero from '../components/StudyHero.jsx';
 import StudyTabs from '../components/StudyTabs.jsx';
 import DailyPlanCard from '../components/DailyPlanCard.jsx';
 import ListeningExamGuide from '../components/ListeningExamGuide.jsx';
-import { speakJapanese, vocabService } from '../services/api';
+import { speakJapanese, stopSpeaking, vocabService } from '../services/api';
 import { sounds } from '../services/sounds';
 import confetti from 'canvas-confetti';
 import FuriganaWord from '../components/FuriganaWord';
@@ -119,9 +119,7 @@ export default function ListeningPage() {
     setShowTranslation(false);
     setListenCount(0);
     setIsPlaying(false);
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeaking();
   }, [lessonChoice, mondaiFilter]);
 
   useEffect(function () {
@@ -131,9 +129,7 @@ export default function ListeningPage() {
     setShowTranslation(false);
     setListenCount(0);
     setIsPlaying(false);
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeaking();
   }, [currentIndex]);
 
   // Nạp từ vựng cho bài học khi ở tab vocab
@@ -219,9 +215,7 @@ export default function ListeningPage() {
   // Tua lại hoặc nghe lại từ đầu
   function handleRewind() {
     sounds.playFlip();
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeaking();
     handlePlayAudio();
   }
 
@@ -307,114 +301,112 @@ export default function ListeningPage() {
   }, [activeLevel]);
 
   return (
-    <div className="space-y-6 max-w-4xl mx-auto pb-20 animate-in fade-in duration-300">
-      {/* ════════════════════ 1. HERO CHOUKAI HIỆN ĐẠI ════════════════════ */}
-      <StudyHero
-        bigChar="聴"
-        kicker={'Choukai 聴解 - JLPT ' + activeLevel}
-        icon={<Headphones size={13} />}
-        title={'Luyện nghe JLPT ' + activeLevel + ' giọng Tokyo'}
-        subtitle="Học theo đúng cấu trúc đề thi: Mondai 1, 2, 4 kèm phân tích bẫy nghe, chép chính tả và luyện bắt chước giọng."
-        ring={{ percent: currentTracks.length > 0 ? Math.round((score / currentTracks.length) * 100) : 0, label: 'Chính xác' }}
-        stats={[
-          { label: 'Bài nghe', value: currentTracks.length },
-          { label: 'Điểm', value: score + '/' + currentTracks.length, tone: 'emerald' },
-          { label: 'Cấp độ', value: activeLevel, tone: 'sky' },
-          { label: 'Bài học', value: lessonChoice === 'all' ? 'Tất cả' : 'Bài ' + lessonChoice, tone: 'amber' }
-        ]}
-        actions={
-          <select
-            aria-label="Chọn bài học"
-            value={lessonChoice}
-            onChange={function (e) {
-              sounds.playFlip();
-              setLessonChoice(e.target.value);
-            }}
-            className="min-h-[44px] px-4 rounded-xl bg-white text-slate-800 text-xs font-bold shadow-sm cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-300 max-w-full"
-          >
-            <option value="all">Tất cả bài học (JLPT {activeLevel})</option>
-            {lessonList.map(function (n) {
-              return (
-                <option key={n} value={String(n)}>
-                  Bài {n < 10 ? '0' + n : n} - Giáo trình {activeLevel}
-                </option>
-              );
-            })}
-          </select>
-        }
-      />
-
-      {/* ════════════════════ 2. THANH ĐIỀU HƯỚNG ════════════════════ */}
-      <StudyTabs
-        active={activeTab}
-        onChange={function (id) {
-          sounds.playFlip();
-          if (id !== 'vocab') {
-            if (vocabTimerRef.current) clearTimeout(vocabTimerRef.current);
-            setIsVocabAutoPlaying(false);
-          }
-          if (id === 'vocab' && typeof window !== 'undefined' && window.speechSynthesis) {
-            window.speechSynthesis.cancel();
-          }
-          setActiveTab(id);
-        }}
-        tabs={[
-          { id: 'dialogue', label: 'Đề thi và hội thoại', icon: Radio, badge: currentTracks.length },
-          { id: 'roadmap', label: 'Lộ trình', icon: Compass },
-          { id: 'methods', label: 'Phương pháp', icon: Lightbulb },
-          { id: 'vocab', label: 'Chuỗi từ vựng', icon: ListMusic }
-        ]}
-      />
-
-      {activeTab === 'dialogue' && (
-        <div className="space-y-4">
-          <DailyPlanCard
-            storageKey={'jlpt_listening_daily_plan_' + activeLevel}
-            title="Kế hoạch luyện nghe hôm nay"
-            tasks={[
-              { id: 'blind', label: 'Nghe không xem chữ', hint: 'Nghe 1 bài hai lần, tự đoán nội dung trước khi mở phụ đề.', minutes: 5 },
-              { id: 'quiz', label: 'Làm 3 câu trắc nghiệm', hint: 'Mỗi dạng Mondai một câu và đọc phần giải thích.', minutes: 6 },
-              { id: 'shadow', label: 'Bắt chước từng câu', hint: 'Nghe câu riêng rồi nhại lại đúng nhịp và ngữ điệu.', minutes: 5 },
-              { id: 'dictate', label: 'Chép chính tả 1 câu', hint: 'Nghe và viết ra giấy, sau đó đối chiếu với bản gốc.', minutes: 4 }
-            ]}
-          />
-          <ListeningExamGuide active={mondaiFilter} onSelect={function (id) { sounds.playFlip(); setMondaiFilter(id); }} />
+    <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto pb-20 page-reveal">
+      {/* ════════════════════ 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ════════════════════ */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            Luyện nghe JLPT {activeLevel}
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            {currentTracks.length} bài nghe chuẩn | Điểm {score}/{currentTracks.length}
+          </p>
         </div>
-      )}
 
-      {/* ════════════════════ TAB 1: ĐỀ THI & HỘI THOẠI CHUẨN JLPT ════════════════════ */}
-      {activeTab === 'dialogue' && track && (
-        <div className="space-y-4">
-          {/* Bộ lọc Mondai chuẩn đề thi JLPT */}
-          <div className="flex items-center gap-2 overflow-x-auto p-2 bg-white rounded-2xl border border-pink-100 text-xs">
-            <span className="text-slate-400 font-bold shrink-0 ml-1">Dạng bài thi:</span>
+        <select
+          aria-label="Chọn bài học"
+          value={lessonChoice}
+          onChange={function (e) {
+            sounds.playFlip();
+            setLessonChoice(e.target.value);
+          }}
+          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs text-xs font-bold text-slate-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-pink-500 max-w-full sm:max-w-[220px]"
+        >
+          <option value="all">Tất cả bài ({activeLevel})</option>
+          {lessonList.map(function (n) {
+            return (
+              <option key={n} value={String(n)}>
+                Bài {n < 10 ? '0' + n : n} | {activeLevel}
+              </option>
+            );
+          })}
+        </select>
+      </div>
+
+      {/* Thanh 4 tab gọn đồng bộ */}
+      <div className="ui-card p-3 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="ui-seg-group overflow-x-auto no-scrollbar max-w-full">
             {[
-              { id: 'all', label: 'Tất cả bài (' + filteredLessonTracks.length + ')' },
-              { id: 'mondai1', label: 'Mondai 1: Hiểu nhiệm vụ (課題理解)' },
-              { id: 'mondai2', label: 'Mondai 2: Điểm mấu chốt (ポイント理解)' },
-              { id: 'mondai4', label: 'Mondai 4: Phản xạ câu ngắn (即時応答)' }
-            ].map(function (m) {
-              const isSelected = mondaiFilter === m.id;
+              { id: 'dialogue', label: 'Luyện nghe', icon: Radio, count: currentTracks.length },
+              { id: 'roadmap', label: 'Lộ trình', icon: Compass },
+              { id: 'methods', label: 'Phương pháp', icon: Lightbulb },
+              { id: 'vocab', label: 'Chuỗi từ vựng', icon: ListMusic }
+            ].map(function (tabItem) {
+              const TabIcon = tabItem.icon;
+              const isSelected = activeTab === tabItem.id;
               return (
                 <button
-                  key={m.id}
+                  key={tabItem.id}
                   type="button"
                   onClick={function () {
                     sounds.playFlip();
-                    setMondaiFilter(m.id);
+                    if (tabItem.id !== 'vocab') {
+                      if (vocabTimerRef.current) clearTimeout(vocabTimerRef.current);
+                      setIsVocabAutoPlaying(false);
+                    }
+                    if (tabItem.id === 'vocab' && typeof window !== 'undefined' && window.speechSynthesis) {
+                      window.speechSynthesis.cancel();
+                    }
+                    setActiveTab(tabItem.id);
                   }}
-                  className={'px-3 py-1 rounded-xl font-bold transition-all shrink-0 cursor-pointer ' + (isSelected ? 'bg-pink-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-pink-50 text-slate-600')}
+                  className={isSelected ? 'ui-seg-btn-active' : 'ui-seg-btn'}
                 >
-                  {m.label}
+                  <TabIcon size={14} className={isSelected ? 'text-rose-600' : 'text-slate-400'} />
+                  <span>{tabItem.label}</span>
+                  {tabItem.count !== undefined && (
+                    <span className={'px-1.5 py-0.5 rounded-md text-[10px] font-black ' + (isSelected ? 'bg-rose-50 text-rose-700' : 'bg-white text-slate-500')}>
+                      {tabItem.count}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
 
+          {activeTab === 'dialogue' && (
+            <div className="ui-seg-group">
+              {[
+                { id: 'all', label: 'Tất cả (' + filteredLessonTracks.length + ')' },
+                { id: 'mondai1', label: 'Mondai 1' },
+                { id: 'mondai2', label: 'Mondai 2' },
+                { id: 'mondai4', label: 'Mondai 4' }
+              ].map(function (m) {
+                const isSelected = mondaiFilter === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={function () {
+                      sounds.playFlip();
+                      setMondaiFilter(m.id);
+                    }}
+                    className={isSelected ? 'ui-seg-btn-active' : 'ui-seg-btn'}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+      </div>
+
+      {/* ════════════════════ TAB 1: ĐỀ THI & HỘI THOẠI CHUẨN JLPT ════════════════════ */}
+      {activeTab === 'dialogue' && track && (
+        <div className="space-y-4">
           {/* Quick Track Switcher Pills: Hiển thị các bài nghe của bài học đang chọn */}
           {currentTracks.length > 0 && (
-            <div className="flex items-center gap-2 overflow-x-auto p-2 bg-white/70 rounded-2xl border border-pink-50 text-xs">
-              <span className="text-slate-400 font-bold shrink-0 text-[11px] ml-1">CÁC BÀI NGHE TRONG BÀI:</span>
+            <div className="flex items-center gap-2 overflow-x-auto p-2.5 bg-white rounded-2xl border border-pink-100 shadow-xs text-xs">
+              <span className="text-slate-500 font-extrabold shrink-0 text-[11px] ml-1">BÀI NGHE:</span>
               {currentTracks.map(function (t, idx) {
                 const isCurrent = currentIndex === idx;
                 const label = t.partName || ('Bài ' + t.lesson + ': ' + (t.topic.split(':')[1] || t.topic));
@@ -426,7 +418,7 @@ export default function ListeningPage() {
                       sounds.playFlip();
                       setCurrentIndex(idx);
                     }}
-                    className={'px-3 py-1 rounded-xl font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ' + (isCurrent ? 'bg-pink-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-pink-50 text-slate-600')}
+                    className={'min-h-[34px] px-3 py-1 rounded-xl font-bold transition-all shrink-0 cursor-pointer flex items-center gap-1.5 ' + (isCurrent ? 'bg-pink-600 text-white shadow-xs' : 'bg-slate-100 hover:bg-pink-50 text-slate-600')}
                   >
                     <span>{label}</span>
                   </button>
@@ -436,69 +428,106 @@ export default function ListeningPage() {
           )}
 
           {/* Khối bài nghe chi tiết */}
-          <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm space-y-6">
-            <div className="space-y-2 border-b border-pink-50 pb-4">
+          <div className="ui-card p-5 sm:p-8 space-y-6">
+            <div className="space-y-3 border-b border-pink-100/80 pb-4">
               <div className="flex items-center justify-between flex-wrap gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-black text-pink-600 uppercase tracking-wider">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-black text-pink-700 uppercase tracking-wider">
                     {track.topic}
                   </span>
                   {track.partName && (
-                    <span className="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-pink-100 text-pink-800">
+                    <span className="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-pink-100 text-pink-800">
                       {track.partName}
                     </span>
                   )}
                 </div>
-                <span className="text-xs font-semibold text-slate-400">
-                  Đã nghe: <strong>{listenCount}</strong> lần
+                <span className="text-xs font-semibold text-slate-500">
+                  Đã nghe: <strong className="text-slate-800">{listenCount}</strong> lần
                 </span>
               </div>
 
-              <div className="p-3.5 rounded-2xl bg-pink-50/50 border border-pink-100/80 text-xs text-slate-700 leading-relaxed flex items-start gap-2.5">
-                <BookOpen size={16} className="text-pink-600 shrink-0 mt-0.5" />
+              <div className="px-4 py-3 rounded-2xl bg-rose-50/45 border border-rose-100 text-xs sm:text-[13px] text-slate-700 leading-relaxed flex items-start gap-2.5">
+                <BookOpen size={15} className="text-rose-600 shrink-0 mt-0.5" />
                 <div>
-                  <strong className="text-slate-900 block mb-0.5 font-bold">Bối cảnh tình huống:</strong>
+                  <span className="text-[11px] font-extrabold text-rose-700 uppercase tracking-wider mr-1.5">Tình huống:</span>
                   <span>{track.situation}</span>
                 </div>
               </div>
             </div>
 
-            {/* Trình phát âm thanh chính */}
-            <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-br from-pink-50/50 to-white border border-pink-200/70 flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handlePlayAudio}
-                  className={'w-14 h-14 rounded-2xl flex items-center justify-center text-white shadow-lotus transition-all cursor-pointer ' + (isPlaying ? 'bg-rose-500 scale-95 ring-4 ring-rose-200' : 'bg-pink-600 hover:bg-pink-500 hover:scale-105 active:scale-95')}
-                  title="Phím Space để Nghe / Nghe lại"
-                >
-                  {isPlaying ? <Volume2 size={24} className="animate-pulse" /> : <Play size={24} fill="white" className="ml-0.5" />}
-                </button>
+            {/* Trình phát âm thanh Tokyo Acoustic Studio độc quyền (sóng âm chuyển động thật) */}
+            <div
+              className="relative overflow-hidden p-5 sm:p-6 rounded-3xl border border-rose-200/80 shadow-sm flex flex-col lg:flex-row items-center justify-between gap-5"
+              style={{ background: 'linear-gradient(130deg, #ffffff 0%, #fff7f9 55%, #fffaf0 100%)' }}
+            >
+              {/* Hoa văn sóng Nhật mảnh trôi nhẹ */}
+              <svg viewBox="0 0 500 120" className="pointer-events-none select-none absolute inset-0 w-full h-full opacity-50" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+                <defs>
+                  <pattern id="listenSeigaiha" x="0" y="0" width="44" height="22" patternUnits="userSpaceOnUse">
+                    <path d="M0 22 A22 22 0 0 1 44 22" fill="none" stroke="#fda4af" strokeWidth="0.9" opacity="0.3" />
+                  </pattern>
+                </defs>
+                <g className="jp-anim-seigaiha">
+                  <rect width="560" height="120" fill="url(#listenSeigaiha)" />
+                </g>
+              </svg>
 
-                <div>
-                  <div className="font-extrabold text-sm text-slate-900">
-                    {isPlaying ? 'Đang phát âm thanh Tokyo...' : 'Nghe toàn bộ hội thoại'}
+              <div className="relative z-10 flex items-center gap-4 w-full lg:w-auto">
+                <div className="relative shrink-0">
+                  {isPlaying && (
+                    <span className="absolute -inset-1.5 rounded-2xl border-2 border-rose-400/60 jp-anim-ripple pointer-events-none" aria-hidden="true" />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={isPlaying ? 'Đang phát âm thanh' : 'Nghe toàn bộ hội thoại'}
+                    onClick={handlePlayAudio}
+                    className={'relative z-10 w-14 h-14 rounded-2xl flex items-center justify-center text-white shadow-lotus transition-all duration-200 cursor-pointer ' + (isPlaying ? 'bg-rose-600 scale-95' : 'bg-gradient-to-tr from-rose-600 to-pink-500 hover:brightness-105 hover:scale-105 active:scale-95')}
+                    title="Phím Space để Nghe / Nghe lại"
+                  >
+                    {isPlaying ? <Volume2 size={24} className="animate-pulse" /> : <Play size={24} fill="white" className="ml-0.5" />}
+                  </button>
+                </div>
+
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <span className="font-extrabold text-sm text-slate-900 leading-snug">
+                      {isPlaying ? 'Đang phát...' : 'Nghe hội thoại'}
+                    </span>
+                    {/* Thanh sóng âm thanh chuyển động thật */}
+                    <div className="inline-flex items-center gap-0.5 h-5 px-2 rounded-full bg-white/90 border border-rose-100" aria-hidden="true">
+                      {[14, 20, 12, 18, 22, 15, 19, 13, 17, 11].map(function (h, idx) {
+                        return (
+                          <span
+                            key={idx}
+                            className={'w-0.5 rounded-full ' + (isPlaying ? 'bg-rose-500 jp-anim-wave-bar' : 'bg-rose-200')}
+                            style={{
+                              height: (isPlaying ? h : Math.round(h * 0.45)) + 'px',
+                              animationDelay: (idx * 0.09) + 's'
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Giọng chuẩn cao độ Tokyo bản xứ | Nhấn Space để phát lại
+                    Giọng Tokyo | Phím Space để phát lại
                   </div>
                 </div>
               </div>
 
-              {/* Nút tua 5s + Tốc độ + Ẩn/Hiện Kịch bản */}
-              <div className="flex items-center gap-2 flex-wrap justify-end">
+              {/* Điều khiển tốc độ & kịch bản gọn trong .ui-seg-group */}
+              <div className="relative z-10 flex items-center gap-2 flex-wrap justify-start lg:justify-end w-full lg:w-auto">
                 <button
                   type="button"
                   onClick={handleRewind}
-                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1 cursor-pointer shadow-2xs"
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-2xs transition-colors"
                   title="Tua lại từ đầu"
                 >
-                  <RotateCcw size={13} />
+                  <RotateCcw size={14} />
                   <span>Nghe lại</span>
                 </button>
 
-                <div className="flex items-center bg-white border border-slate-200 rounded-xl p-1 text-xs">
-                  <Gauge size={13} className="text-slate-400 ml-1.5 mr-1" />
+                <div className="ui-seg-group">
                   {[0.8, 1.0, 1.2].map(function (spd) {
                     return (
                       <button
@@ -508,7 +537,7 @@ export default function ListeningPage() {
                           sounds.playFlip();
                           setPlaybackSpeed(spd);
                         }}
-                        className={'px-2 py-0.5 rounded-lg font-bold text-[11px] transition-colors cursor-pointer ' + (playbackSpeed === spd ? 'bg-pink-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900')}
+                        className={playbackSpeed === spd ? 'ui-seg-btn-active' : 'ui-seg-btn'}
                       >
                         {spd}x
                       </button>
@@ -522,10 +551,10 @@ export default function ListeningPage() {
                     sounds.playFlip();
                     setShowTranscript(!showTranscript);
                   }}
-                  className={'px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ' + (showTranscript ? 'bg-pink-600 text-white border-pink-600 shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50')}
+                  className={'min-h-[38px] px-3.5 py-1.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors cursor-pointer ' + (showTranscript ? 'bg-rose-600 text-white border-rose-600 shadow-2xs' : 'bg-white border-slate-200 text-slate-700 hover:bg-rose-50 hover:border-rose-200')}
                 >
-                  {showTranscript ? <EyeOff size={13} /> : <Eye size={13} />}
-                  <span>{showTranscript ? 'Ẩn kịch bản' : 'Hiện kịch bản'}</span>
+                  {showTranscript ? <EyeOff size={14} /> : <Eye size={14} />}
+                  <span>Kịch bản</span>
                 </button>
               </div>
             </div>

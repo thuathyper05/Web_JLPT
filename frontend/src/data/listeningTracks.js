@@ -180,6 +180,69 @@ export const listeningTracksByLevel = {
       "id": 1002
     },
     {
+      "id": 5000,
+      "lesson": 1,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 01 - Phần 4: Xác nhận tuổi và nghề nghiệp",
+      "situation": "Hai đồng nghiệp mới trò chuyện tại tiệc chào mừng nhân viên mới.",
+      "audioText": "ワンさんは何歳ですか。二十四歳です。田中さんは？私は二十八歳です。ワンさんは医者ですか。いいえ、エンジニアです。病院ではなく、コンピューターの会社で働いています。",
+      "dialogue": [
+        {
+          "speaker": "Tanaka",
+          "role": "A",
+          "kanji": "ワンさんは何歳ですか。",
+          "kana": "わんさんはなんさいですか。",
+          "vi": "Anh Wang bao nhiêu tuổi rồi?"
+        },
+        {
+          "speaker": "Wang",
+          "role": "B",
+          "kanji": "二十四歳です。田中さんは？",
+          "kana": "にじゅうよんさいです。たなかさんは？",
+          "vi": "Tôi 24 tuổi. Còn anh Tanaka?"
+        },
+        {
+          "speaker": "Tanaka",
+          "role": "A",
+          "kanji": "私は二十八歳です。ワンさんは医者ですか。",
+          "kana": "わたしはにじゅうはっさいです。わんさんはいしゃですか。",
+          "vi": "Tôi 28 tuổi. Anh Wang là bác sĩ à?"
+        },
+        {
+          "speaker": "Wang",
+          "role": "B",
+          "kanji": "いいえ、エンジニアです。病院ではなく、コンピューターの会社で働いています。",
+          "kana": "いいえ、えんじにあです。びょういんではなく、こんぴゅーたーのかいしゃではたらいています。",
+          "vi": "Không, tôi là kỹ sư. Tôi làm ở công ty máy tính chứ không phải bệnh viện."
+        }
+      ],
+      "question": "Anh Wang bao nhiêu tuổi và làm nghề gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "24 tuổi, làm bác sĩ ở bệnh viện"
+        },
+        {
+          "id": "B",
+          "text": "28 tuổi, làm kỹ sư công ty máy tính"
+        },
+        {
+          "id": "C",
+          "text": "24 tuổi, làm kỹ sư công ty máy tính"
+        },
+        {
+          "id": "D",
+          "text": "28 tuổi, làm bác sĩ ở bệnh viện"
+        }
+      ],
+      "correctAnswer": "C",
+      "explanation": "Anh Wang nói 「二十四歳です」 và đính chính 「エンジニアです」. Đáp án đúng là C.",
+      "keyword": "二十四歳 và エンジニア",
+      "tip": "Chú ý phủ định 「いいえ」 để loại nghề bác sĩ do người A đoán nhầm.",
+      "level": "N5"
+    },
+    {
       "id": 2,
       "lesson": 2,
       "topic": "Bài 02: Đồ vật xung quanh & Chủ nhân",
@@ -355,6 +418,62 @@ export const listeningTracksByLevel = {
       "id": 2000
     },
     {
+      "id": 5001,
+      "lesson": 2,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 02 - Phần 4: Mua quà lưu niệm ở cửa hàng",
+      "situation": "Khách du lịch hỏi mua đồ lưu niệm trong cửa hàng ở Asakusa.",
+      "audioText": "すみません、それは何ですか。これは日本のお茶です。お土産に人気がありますよ。そうですか。じゃ、これを二つください。",
+      "dialogue": [
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "すみません、それは何ですか。",
+          "kana": "すみません、それはなんですか。",
+          "vi": "Xin lỗi, cái đó là gì vậy?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "B",
+          "kanji": "これは日本のお茶です。お土産に人気がありますよ。",
+          "kana": "これはにほんのおちゃです。おみやげににんきがありますよ。",
+          "vi": "Đây là trà Nhật. Rất được ưa chuộng làm quà đấy ạ."
+        },
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "そうですか。じゃ、これを二つください。",
+          "kana": "そうですか。じゃ、これをふたつください。",
+          "vi": "Vậy à. Thế cho tôi 2 hộp này nhé."
+        }
+      ],
+      "question": "Khách hàng quyết định mua món gì và bao nhiêu hộp?",
+      "options": [
+        {
+          "id": "A",
+          "text": "3 gói trà xanh"
+        },
+        {
+          "id": "B",
+          "text": "2 hộp trà Nhật Bản"
+        },
+        {
+          "id": "C",
+          "text": "1 hộp bánh ngọt Nhật Bản"
+        },
+        {
+          "id": "D",
+          "text": "2 bộ tách trà gốm sứ"
+        }
+      ],
+      "correctAnswer": "B",
+      "explanation": "Nhân viên giới thiệu 「日本のお茶」 và khách đặt 「これを二つください」. Đáp án đúng là B.",
+      "keyword": "日本のお茶 và 二つ",
+      "tip": "Bắt số lượng đếm đồ vật 「一つ、二つ、三つ」 ở câu chốt cuối.",
+      "level": "N5"
+    },
+    {
       "id": 3,
       "lesson": 3,
       "topic": "Bài 03: Vị trí, Địa điểm & Nơi chốn",
@@ -516,6 +635,62 @@ export const listeningTracksByLevel = {
       "id": 2001
     },
     {
+      "id": 5002,
+      "lesson": 3,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 03 - Phần 4: Mua áo sơ mi và chọn tầng",
+      "situation": "Khách hỏi nhân viên quầy bán áo sơ mi và giày trong trung tâm thương mại.",
+      "audioText": "すみません、靴売り場は何階ですか。靴は三階です。かばんは二階でございます。わかりました。先に靴を見てから、二階へ行きます。",
+      "dialogue": [
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "すみません、靴売り場は何階ですか。",
+          "kana": "すみません、くつうりばはなんがいですか。",
+          "vi": "Xin lỗi, quầy giày ở tầng mấy ạ?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "B",
+          "kanji": "靴は三階です。かばんは二階でございます。",
+          "kana": "くつはさんがいです。かばんはにかいでございます。",
+          "vi": "Giày ở tầng 3. Túi xách ở tầng 2 ạ."
+        },
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "わかりました。先に靴を見てから、二階へ行きます。",
+          "kana": "わかりました。さきにくつをみてから、にかいへいきます。",
+          "vi": "Tôi hiểu rồi. Tôi xem giày trước rồi mới xuống tầng 2."
+        }
+      ],
+      "question": "Khách hàng sẽ đi đến tầng mấy trước tiên?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Tầng 3 để xem giày"
+        },
+        {
+          "id": "B",
+          "text": "Tầng 2 để xem túi xách"
+        },
+        {
+          "id": "C",
+          "text": "Tầng 1 quầy mỹ phẩm"
+        },
+        {
+          "id": "D",
+          "text": "Tầng hầm khu ẩm thực"
+        }
+      ],
+      "correctAnswer": "A",
+      "explanation": "Khách nói 「先に靴を見てから」(xem giày trước) mà giày ở tầng 3. Đáp án đúng là A.",
+      "keyword": "先に靴 và 三階",
+      "tip": "Từ khóa 「先に」(trước tiên) quyết định thứ tự hành động trong Mondai 1 & 2.",
+      "level": "N5"
+    },
+    {
       "id": 4,
       "lesson": 4,
       "topic": "Bài 04: Thời gian, Giờ giấc & Lịch làm việc",
@@ -670,6 +845,62 @@ export const listeningTracksByLevel = {
       "id": 2002
     },
     {
+      "id": 5003,
+      "lesson": 4,
+      "partName": "Mondai 1 - Hiểu nhiệm vụ",
+      "mondaiType": "mondai1",
+      "topic": "Bài 04 - Phần 4: Lịch hẹn khám nha khoa",
+      "situation": "Nhân viên phòng khám xác nhận lịch hẹn với bệnh nhân qua điện thoại.",
+      "audioText": "明日の午後三時に予約したいんですが。申し訳ありません。三時はいっぱいです。四時か五時はいかがですか。五時は用事がありますから、四時でお願いします。",
+      "dialogue": [
+        {
+          "speaker": "Bệnh nhân",
+          "role": "A",
+          "kanji": "明日の午後三時に予約したいんですが。",
+          "kana": "あしたのごごさんじによやくしたいんですが。",
+          "vi": "Tôi muốn đặt lịch vào 3 giờ chiều mai."
+        },
+        {
+          "speaker": "Lễ tân",
+          "role": "B",
+          "kanji": "申し訳ありません。三時はいっぱいです。四時か五時はいかがですか。",
+          "kana": "もうしわけありません。さんじはいっぱいです。よじかごじはいかがですか。",
+          "vi": "Xin lỗi, 3 giờ đã kín lịch. 4 giờ hoặc 5 giờ có được không ạ?"
+        },
+        {
+          "speaker": "Bệnh nhân",
+          "role": "A",
+          "kanji": "五時は用事がありますから、四時でお願いします。",
+          "kana": "ごじはようじがありますから、よじでおねがいします。",
+          "vi": "5 giờ tôi có việc bận nên cho tôi đặt lúc 4 giờ nhé."
+        }
+      ],
+      "question": "Bệnh nhân cuối cùng đặt lịch khám lúc mấy giờ?",
+      "options": [
+        {
+          "id": "A",
+          "text": "3 giờ chiều mai"
+        },
+        {
+          "id": "B",
+          "text": "5 giờ chiều mai"
+        },
+        {
+          "id": "C",
+          "text": "4 giờ sáng mai"
+        },
+        {
+          "id": "D",
+          "text": "4 giờ chiều mai"
+        }
+      ],
+      "correctAnswer": "D",
+      "explanation": "3 giờ kín lịch, 5 giờ bận, bệnh nhân chốt 「四時でお願いします」. Đáp án đúng là D.",
+      "keyword": "四時でお願いします",
+      "tip": "Trong đề JLPT giờ đầu tiên nêu ra hầu như luôn bị từ chối — hãy nghe câu chốt cuối.",
+      "level": "N5"
+    },
+    {
       "id": 5,
       "lesson": 5,
       "topic": "Bài 05: Phương tiện & Đi lại",
@@ -822,6 +1053,69 @@ export const listeningTracksByLevel = {
       "tip": "Để ý 「どこか」 (có đi đâu đó không) khác với 「どこへ」(đi đâu).",
       "level": "N5",
       "id": 2003
+    },
+    {
+      "id": 5004,
+      "lesson": 5,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 05 - Phần 4: Lịch công tác tháng sau",
+      "situation": "Đồng nghiệp hỏi kế hoạch đi công tác của trưởng phòng.",
+      "audioText": "部長、いつ北海道へ行きますか。来月の十日に行きます。飛行機で行きますよ。いつ帰りますか。十四日に帰ります。",
+      "dialogue": [
+        {
+          "speaker": "Nhân viên",
+          "role": "A",
+          "kanji": "部長、いつ北海道へ行きますか。",
+          "kana": "ぶちょう、いつほっかいどうへいきますか。",
+          "vi": "Trưởng phòng khi nào đi Hokkaido vậy ạ?"
+        },
+        {
+          "speaker": "Trưởng phòng",
+          "role": "B",
+          "kanji": "来月の十日に行きます。飛行機で行きますよ。",
+          "kana": "らいげつのとおかにいきます。ひこうきでいきますよ。",
+          "vi": "Tôi đi vào ngày 10 tháng sau. Đi bằng máy bay."
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "A",
+          "kanji": "いつ帰りますか。",
+          "kana": "いつかえますか。",
+          "vi": "Khi nào ngài về ạ?"
+        },
+        {
+          "speaker": "Trưởng phòng",
+          "role": "B",
+          "kanji": "十四日に帰ります。",
+          "kana": "じゅうよっかにかえります。",
+          "vi": "Ngày 14 tôi về."
+        }
+      ],
+      "question": "Trưởng phòng đi Hokkaido ngày nào và về ngày nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Đi ngày 10, về ngày 24 tháng sau"
+        },
+        {
+          "id": "B",
+          "text": "Đi ngày 14, về ngày 20 tháng sau"
+        },
+        {
+          "id": "C",
+          "text": "Đi ngày 10, về ngày 14 tháng sau"
+        },
+        {
+          "id": "D",
+          "text": "Đi ngày 4, về ngày 10 tháng sau"
+        }
+      ],
+      "correctAnswer": "C",
+      "explanation": "Đi 「十日 (とおか - ngày 10)」 và về 「十四日 (じゅうよっか - ngày 14)」. Đáp án đúng là C.",
+      "keyword": "十日 và 十四日",
+      "tip": "Ghi nhớ cách đọc ngày đặc biệt từ mùng 1 đến 10 và 14, 20, 24.",
+      "level": "N5"
     },
     {
       "id": 6,
@@ -1027,6 +1321,62 @@ export const listeningTracksByLevel = {
       "level": "N5"
     },
     {
+      "id": 5005,
+      "lesson": 6,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 06 - Phần 4: Đi siêu thị mua nguyên liệu",
+      "situation": "Hai vợ chồng gọi điện dặn mua đồ trên đường đi làm về.",
+      "audioText": "帰りにスーパーで牛乳と卵を買ってきてくれませんか。わかった。パンも買う？パンはさっき買いましたから、大丈夫です。あ、リンゴも三つお願いします。",
+      "dialogue": [
+        {
+          "speaker": "Vợ",
+          "role": "A",
+          "kanji": "帰りにスーパーで牛乳と卵を買ってきてくれませんか。",
+          "kana": "かえりにすーぱーでぎゅうにゅうとたまごをかってきてくれませんか。",
+          "vi": "Trên đường về anh ghé siêu thị mua giúp em sữa và trứng nhé."
+        },
+        {
+          "speaker": "Chồng",
+          "role": "B",
+          "kanji": "わかった。パンも買う？",
+          "kana": "わかった。ぱんもかう？",
+          "vi": "Anh biết rồi. Có mua bánh mì không?"
+        },
+        {
+          "speaker": "Vợ",
+          "role": "A",
+          "kanji": "パンはさっき買いましたから、大丈夫です。あ、リンゴも三つお願いします。",
+          "kana": "ぱんはさっきかいましたから、だいじょうぶです。あ、りんごもみっつおねがいします。",
+          "vi": "Bánh mì em vừa mua rồi nên không cần đâu. À, mua thêm 3 quả táo nữa nhé."
+        }
+      ],
+      "question": "Người chồng cần mua những món gì ở siêu thị?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Sữa, bánh mì và 3 quả táo"
+        },
+        {
+          "id": "B",
+          "text": "Sữa, trứng và 3 quả táo"
+        },
+        {
+          "id": "C",
+          "text": "Sữa, trứng và bánh mì"
+        },
+        {
+          "id": "D",
+          "text": "Chỉ mua bánh mì và 3 quả táo"
+        }
+      ],
+      "correctAnswer": "B",
+      "explanation": "Bánh mì đã mua rồi (「さっき買いました」), cần mua sữa, trứng và 3 quả táo. Đáp án đúng là B.",
+      "keyword": "牛乳、卵、リンゴ三つ",
+      "tip": "Loại ngay món đi kèm cụm 「大丈夫です / もう買いました」.",
+      "level": "N5"
+    },
+    {
       "id": 7,
       "lesson": 7,
       "topic": "Bài 07: Tặng quà, Dụng cụ & Công cụ",
@@ -1223,6 +1573,55 @@ export const listeningTracksByLevel = {
       "level": "N5"
     },
     {
+      "id": 5006,
+      "lesson": 7,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 07 - Phần 4: Ai đã dạy tiếng Nhật",
+      "situation": "Hai học viên trò chuyện về người dạy tiếng Nhật.",
+      "audioText": "リンさんの日本語、上手ですね。誰に習いましたか。大学の日本人の友達に習いました。毎日一緒に話しましたよ。",
+      "dialogue": [
+        {
+          "speaker": "Nam",
+          "role": "A",
+          "kanji": "リンさんの日本語、上手ですね。誰に習いましたか。",
+          "kana": "りんさんのにほんご、じょうずですね。だれにならいましたか。",
+          "vi": "Tiếng Nhật của Linh giỏi thật đấy. Bạn học từ ai thế?"
+        },
+        {
+          "speaker": "Nữ",
+          "role": "B",
+          "kanji": "大学の日本人の友達に習いました。毎日一緒に話しましたよ。",
+          "kana": "だいがくのにほんじんのともだちにならいました。まいにちいっしょにはなしましたよ。",
+          "vi": "Mình học từ người bạn Nhật ở đại học. Ngày nào cũng nói chuyện cùng nhau."
+        }
+      ],
+      "question": "Bạn Linh đã học tiếng Nhật từ ai?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Người bạn Nhật ở trường đại học"
+        },
+        {
+          "id": "B",
+          "text": "Giáo viên trung tâm tiếng Nhật"
+        },
+        {
+          "id": "C",
+          "text": "Đồng nghiệp ở công ty"
+        },
+        {
+          "id": "D",
+          "text": "Tự học qua sách và video"
+        }
+      ],
+      "correctAnswer": "A",
+      "explanation": "Linh nói 「大学の日本人の友達に習いました」. Đáp án đúng là A.",
+      "keyword": "友達に習いました",
+      "tip": "Trợ từ 「に」 đi với 「習います」 chỉ người dạy mình.",
+      "level": "N5"
+    },
+    {
       "id": 8,
       "lesson": 8,
       "topic": "Bài 08: Tính từ miêu tả phong cảnh & Trải nghiệm",
@@ -1374,6 +1773,62 @@ export const listeningTracksByLevel = {
       "explanation": "「どうですか」 hỏi cảm nhận nên đáp bằng tính từ. Đáp án đúng là C.",
       "keyword": "どうですか và tính từ",
       "tip": "Nhận ra từ để hỏi hoặc mẫu câu rồi loại ngay các phương án trả lời sai câu hỏi.",
+      "level": "N5"
+    },
+    {
+      "id": 5007,
+      "lesson": 8,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 08 - Phần 4: Chọn căn hộ để thuê",
+      "situation": "Sinh viên xem phòng trọ với nhân viên bất động sản.",
+      "audioText": "この部屋は駅から近くて、とても便利ですよ。うーん、でも、ちょっと狭いですね。もう少し広くて静かな部屋はありますか。じゃ、駅から十分ぐらい歩きますが、あちらの部屋はどうですか。",
+      "dialogue": [
+        {
+          "speaker": "Nhân viên",
+          "role": "A",
+          "kanji": "この部屋は駅から近くて、とても便利ですよ。",
+          "kana": "このへやはえきからちかくて、とてもべんりですよ。",
+          "vi": "Phòng này gần ga nên rất tiện lợi ạ."
+        },
+        {
+          "speaker": "Sinh viên",
+          "role": "B",
+          "kanji": "うーん、でも、ちょっと狭いですね。もう少し広くて静かな部屋はありますか。",
+          "kana": "うーん、でも、ちょっとせまいですね。もうすこしひろくてしずかなへやはありますか。",
+          "vi": "Ừm, nhưng hơi chật nhỉ. Có phòng nào rộng hơn chút và yên tĩnh không ạ?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "A",
+          "kanji": "じゃ、駅から十分ぐらい歩きますが、あちらの部屋はどうですか。",
+          "kana": "じゃ、えきからじゅっぷんぐらいあるきますが、あちらのへやはどうですか。",
+          "vi": "Vậy đi bộ từ ga khoảng 10 phút nhưng phòng bên kia thì sao ạ?"
+        }
+      ],
+      "question": "Bạn sinh viên muốn tìm căn phòng như thế nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Gần ga nhất có thể dù hơi chật"
+        },
+        {
+          "id": "B",
+          "text": "Giá rẻ nhất gần trung tâm thương mại"
+        },
+        {
+          "id": "C",
+          "text": "Có sẵn toàn bộ đồ nội thất mới"
+        },
+        {
+          "id": "D",
+          "text": "Rộng rãi hơn và yên tĩnh"
+        }
+      ],
+      "correctAnswer": "D",
+      "explanation": "Sinh viên nêu yêu cầu 「広くて静かな部屋」(phòng rộng và yên tĩnh). Đáp án đúng là D.",
+      "keyword": "広くて静かな部屋",
+      "tip": "Chú ý hai tính từ nối nhau qua thể て (広くて静か).",
       "level": "N5"
     },
     {
@@ -4165,6 +4620,55 @@ export const listeningTracksByLevel = {
       "level": "N4"
     },
     {
+      "id": 5008,
+      "lesson": 26,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 26 - Phần 4: Hỏi đường đến bưu điện",
+      "situation": "Khách hỏi người dân địa phương cách đi tới bưu điện gần nhất.",
+      "audioText": "すみません、この近くに郵便局はありますか。ええ、この道をまっすぐ行って、二つ目の信号を右に曲がると、左側にありますよ。",
+      "dialogue": [
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "すみません、この近くに郵便局はありますか。",
+          "kana": "すみません、このちかくにゆうびんきょくはありますか。",
+          "vi": "Xin lỗi, gần đây có bưu điện không ạ?"
+        },
+        {
+          "speaker": "Người dân",
+          "role": "B",
+          "kanji": "ええ、この道をまっすぐ行って、二つ目の信号を右に曲がると、左側にありますよ。",
+          "kana": "ええ、このみちをまっすぐいって、ふたつめのしんごうをみぎにまがると、ひだりがわにありますよ。",
+          "vi": "Có đấy, đi thẳng đường này, đến đèn đỏ thứ 2 rẽ phải thì nằm ở phía bên trái."
+        }
+      ],
+      "question": "Bưu điện nằm ở đâu theo hướng dẫn?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Rẽ phải ở đèn đỏ đầu tiên, nằm bên trái"
+        },
+        {
+          "id": "B",
+          "text": "Đi thẳng qua 3 đèn đỏ nằm ngay bên phải"
+        },
+        {
+          "id": "C",
+          "text": "Rẽ phải ở đèn đỏ thứ 2, nằm bên trái đường"
+        },
+        {
+          "id": "D",
+          "text": "Rẽ trái ở đèn đỏ thứ 2, nằm bên phải đường"
+        }
+      ],
+      "correctAnswer": "C",
+      "explanation": "Hướng dẫn rõ: 「二つ目の信号を右に曲がると、左側」. Đáp án đúng là C.",
+      "keyword": "二つ目の信号、右、左側",
+      "tip": "Khi nghe chỉ đường, ghi nhanh nháp: 2 - phải - trái.",
+      "level": "N4"
+    },
+    {
       "id": "N4_27",
       "level": "N4",
       "lesson": 27,
@@ -4330,6 +4834,62 @@ export const listeningTracksByLevel = {
       "explanation": "Thể khả năng 「読めます」 đáp bằng mức độ đọc được. Đáp án đúng là D.",
       "keyword": "読めます",
       "tip": "Nhận ra từ để hỏi hoặc mẫu câu rồi loại ngay các phương án trả lời sai câu hỏi.",
+      "level": "N4"
+    },
+    {
+      "id": 5009,
+      "lesson": 27,
+      "partName": "Mondai 1 - Hiểu nhiệm vụ",
+      "mondaiType": "mondai1",
+      "topic": "Bài 27 - Phần 4: Đặt vé xem hòa nhạc",
+      "situation": "Hai người bạn bàn mua vé buổi hòa nhạc cuối tháng.",
+      "audioText": "コンサートのチケット、もう予約した？電話したんだけど、土曜日の席はもう取れなかったんだ。日曜日の午後ならまだあるって。日曜日の午後なら行けるよ！すぐ予約して。",
+      "dialogue": [
+        {
+          "speaker": "Nữ",
+          "role": "A",
+          "kanji": "コンサートのチケット、もう予約した？",
+          "kana": "こんさーとのちけっと、もうよやくした？",
+          "vi": "Cậu đặt vé hòa nhạc chưa?"
+        },
+        {
+          "speaker": "Nam",
+          "role": "B",
+          "kanji": "電話したんだけど、土曜日の席はもう取れなかったんだ。日曜日の午後ならまだあるって。",
+          "kana": "でんわしたんだけど、どようびのせきはもうとれなかったんだ。にちようびのごごならまだあるって。",
+          "vi": "Tớ gọi rồi nhưng ghế thứ 7 hết sạch. Chiều chủ nhật thì vẫn còn đấy."
+        },
+        {
+          "speaker": "Nữ",
+          "role": "A",
+          "kanji": "日曜日の午後なら行けるよ！すぐ予約して。",
+          "kana": "にちようびのごごならいけるよ！すぐよやくして。",
+          "vi": "Chiều chủ nhật tớ đi được! Đặt ngay đi nhé."
+        }
+      ],
+      "question": "Hai người sẽ đặt vé đi xem hòa nhạc vào lúc nào?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Sáng Chủ nhật"
+        },
+        {
+          "id": "B",
+          "text": "Chiều Chủ nhật"
+        },
+        {
+          "id": "C",
+          "text": "Chiều Thứ bảy"
+        },
+        {
+          "id": "D",
+          "text": "Tối Thứ bảy"
+        }
+      ],
+      "correctAnswer": "B",
+      "explanation": "Thứ 7 không đặt được (「取れなかった」), cả hai chốt 「日曜日の午後」. Đáp án đúng là B.",
+      "keyword": "日曜日の午後",
+      "tip": "Chú ý thể khả năng phủ định 「取れなかった」 để loại phương án Thứ 7.",
       "level": "N4"
     },
     {
@@ -5257,6 +5817,55 @@ export const listeningTracksByLevel = {
       "level": "N4"
     },
     {
+      "id": 5010,
+      "lesson": 33,
+      "partName": "Mondai 1 - Hiểu nhiệm vụ",
+      "mondaiType": "mondai1",
+      "topic": "Bài 33 - Phần 4: Thông báo đổi phòng học",
+      "situation": "Giáo viên đọc thông báo cuối buổi học cho cả lớp.",
+      "audioText": "皆さん、来週の火曜日の授業についてお知らせします。いつもの三百一号室は工事がありますから、二百五号室で勉強します。時間は変わりません。",
+      "dialogue": [
+        {
+          "speaker": "Giáo viên",
+          "role": "A",
+          "kanji": "皆さん、来週の火曜日の授業についてお知らせします。",
+          "kana": "みなさん、らいしゅうのかようびのじゅぎょうについておしらせします。",
+          "vi": "Cả lớp, cô thông báo về buổi học thứ ba tuần tới."
+        },
+        {
+          "speaker": "Giáo viên",
+          "role": "A",
+          "kanji": "いつもの三百一号室は工事がありますから、二百五号室で勉強します。時間は変わりません。",
+          "kana": "いつものさんびゃくいちごうしつはこうじがありますから、にひゃくごごうしつでべんきょうします。じかんはかわりません。",
+          "vi": "Phòng 301 như thường lệ có sửa chữa nên chúng ta học ở phòng 205. Giờ học không đổi."
+        }
+      ],
+      "question": "Thứ ba tuần tới lớp học ở phòng nào và giờ học có đổi không?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Phòng 205, giờ học giữ nguyên"
+        },
+        {
+          "id": "B",
+          "text": "Phòng 301, đổi sang buổi chiều"
+        },
+        {
+          "id": "C",
+          "text": "Phòng 205, bắt đầu muộn hơn 1 tiếng"
+        },
+        {
+          "id": "D",
+          "text": "Nghỉ học vì phòng đang sửa chữa"
+        }
+      ],
+      "correctAnswer": "A",
+      "explanation": "Đổi sang 「二百五号室」(205) và 「時間は変わりません」(giờ không đổi). Đáp án đúng là A.",
+      "keyword": "二百五号室 và 時間は変わりません",
+      "tip": "Bắt số phòng mới và cụm phủ định thay đổi 「変わりません」.",
+      "level": "N4"
+    },
+    {
       "id": "N4_34",
       "level": "N4",
       "lesson": 34,
@@ -5513,6 +6122,55 @@ export const listeningTracksByLevel = {
       "explanation": "Thể điều kiện 「〜ば」 được đáp lại bằng cùng cấu trúc. Đáp án đúng là D.",
       "keyword": "〜ば",
       "tip": "Nhận ra từ để hỏi hoặc mẫu câu rồi loại ngay các phương án trả lời sai câu hỏi.",
+      "level": "N4"
+    },
+    {
+      "id": 5011,
+      "lesson": 35,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 35 - Phần 4: Điều kiện đổi trả hàng",
+      "situation": "Nhân viên cửa hàng giải thích chính sách đổi cỡ áo cho khách.",
+      "audioText": "すみません、サイズが合わなかったら、交換できますか。はい、一週間以内で、レシートがあれば交換できますよ。ただ、値札は切らないでくださいね。",
+      "dialogue": [
+        {
+          "speaker": "Khách",
+          "role": "A",
+          "kanji": "すみません、サイズが合わなかったら、交換できますか。",
+          "kana": "すみません、さいずがあわなかったら、こうかんできますか。",
+          "vi": "Xin lỗi, nếu mặc không vừa cỡ thì có đổi được không?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "B",
+          "kanji": "はい、一週間以内で、レシートがあれば交換できますよ。ただ、値札は切らないでくださいね。",
+          "kana": "はい、いっしゅうかんいないで、れしーとがあればこうかんできますよ。ただ、ねふだはきらないでくださいね。",
+          "vi": "Dạ được, trong vòng 1 tuần và còn hóa đơn là đổi được. Chỉ cần đừng cắt mác giá nhé."
+        }
+      ],
+      "question": "Điều kiện để được đổi cỡ áo là gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Trong 1 tháng, không cần hóa đơn"
+        },
+        {
+          "id": "B",
+          "text": "Chỉ cần mang áo đến trong ngày hôm nay"
+        },
+        {
+          "id": "C",
+          "text": "Chỉ đổi được màu sắc, không đổi được cỡ"
+        },
+        {
+          "id": "D",
+          "text": "Trong 1 tuần, còn hóa đơn và chưa cắt mác giá"
+        }
+      ],
+      "correctAnswer": "D",
+      "explanation": "Đủ 3 điều kiện: 「一週間以内」, 「レシートがあれば」, và 「値札は切らないで」. Đáp án đúng là D.",
+      "keyword": "一週間以内、レシート、値札",
+      "tip": "Chú ý điều kiện thêm sau từ 「ただ」(chỉ là / lưu ý).",
       "level": "N4"
     },
     {
@@ -7448,6 +8106,69 @@ export const listeningTracksByLevel = {
       "tip": "Trong đề thi N3 Choukai, các thông tin về số sân ga (番線), thời gian khởi hành (発) và loại ghế thường là điểm mấu chốt của câu hỏi."
     },
     {
+      "id": 5012,
+      "lesson": 1,
+      "partName": "Mondai 1 - Hiểu nhiệm vụ",
+      "mondaiType": "mondai1",
+      "topic": "Bài 01 - Phần 2: Mondai 1 - Phân công tổ chức sự kiện",
+      "situation": "Hai nhân viên chuẩn bị cho hội thảo khách hàng vào chiều nay.",
+      "audioText": "午後のセミナーの準備、どこまで終わった？資料の印刷と椅子の並べ替えは終わりました。あとはマイクのテストと受付の案内板だけです。わかった。マイクは僕がやっておくから、案内板をお願いできる？はい、すぐ設置してきます。",
+      "dialogue": [
+        {
+          "speaker": "Trưởng nhóm",
+          "role": "A",
+          "kanji": "午後のセミナーの準備、どこまで終わった？",
+          "kana": "ごごのせみなーのじゅんび、どこまでおわった？",
+          "vi": "Chuẩn bị hội thảo chiều nay xong đến đâu rồi?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "B",
+          "kanji": "資料の印刷と椅子の並べ替えは終わりました。あとはマイクのテストと受付の案内板だけです。",
+          "kana": "しりょうのいんさつといすのならべかえはおわりました。あとはまいくのてすととうけつけのあんないばんだけです。",
+          "vi": "In tài liệu và xếp ghế xong rồi ạ. Chỉ còn thử micro và đặt bảng hướng dẫn lễ tân thôi."
+        },
+        {
+          "speaker": "Trưởng nhóm",
+          "role": "A",
+          "kanji": "わかった。マイクは僕がやっておくから、案内板をお願いできる？",
+          "kana": "わかった。まいくはぼくがやっておくから、あんないばんをおねがいできる？",
+          "vi": "Anh hiểu rồi. Micro để anh làm cho, em lo bảng hướng dẫn nhé?"
+        },
+        {
+          "speaker": "Nhân viên",
+          "role": "B",
+          "kanji": "はい、すぐ設置してきます。",
+          "kana": "はい、すぐせっちしてきます。",
+          "vi": "Vâng, em đi đặt ngay đây ạ."
+        }
+      ],
+      "question": "Người nhân viên sẽ làm việc gì tiếp theo?",
+      "options": [
+        {
+          "id": "A",
+          "text": "In thêm tài liệu hội thảo"
+        },
+        {
+          "id": "B",
+          "text": "Xếp lại bàn ghế trong hội trường"
+        },
+        {
+          "id": "C",
+          "text": "Đặt bảng hướng dẫn ở quầy lễ tân"
+        },
+        {
+          "id": "D",
+          "text": "Kiểm tra âm thanh micro"
+        }
+      ],
+      "correctAnswer": "C",
+      "explanation": "Trưởng nhóm nhận thử micro và giao 「案内板をお願い」(nhờ làm bảng hướng dẫn). Đáp án đúng là C.",
+      "keyword": "案内板をお願い",
+      "tip": "Trong N3 Mondai 1, luôn phân biệt rõ việc ĐÃ XONG, việc NGƯỜI KIA LÀM và việc MÌNH LÀM.",
+      "level": "N3"
+    },
+    {
       "id": "N3_2",
       "level": "N3",
       "lesson": 2,
@@ -7509,6 +8230,55 @@ export const listeningTracksByLevel = {
       "tip": "Lắng nghe kỹ từ khóa xác nhận ngày giờ và thái độ đồng ý hay từ chối của người tiếp chuyện."
     },
     {
+      "id": 5013,
+      "lesson": 2,
+      "partName": "Mondai 2 - Điểm mấu chốt",
+      "mondaiType": "mondai2",
+      "topic": "Bài 02 - Phần 2: Mondai 2 - Lý do chuyển nhà",
+      "situation": "Hai người bạn lâu ngày gặp lại nói chuyện về việc chuyển nhà.",
+      "audioText": "先月引っ越したんだって？前のマンション、駅から近くて良かったのに。うん、便利だったんだけど、大通りに面していて夜もうるさかったんだ。在宅勤務が増えて、集中できなくてね。",
+      "dialogue": [
+        {
+          "speaker": "Nữ",
+          "role": "A",
+          "kanji": "先月引っ越したんだって？前のマンション、駅から近くて良かったのに。",
+          "kana": "せんげつひっこしたんだって？まえのまんしょん、えきからちかくてよかったのに。",
+          "vi": "Nghe nói tháng trước cậu chuyển nhà à? Căn hộ cũ gần ga thích thế mà."
+        },
+        {
+          "speaker": "Nam",
+          "role": "B",
+          "kanji": "うん、便利だったんだけど、大通りに面していて夜もうるさかったんだ。在宅勤務が増えて、集中できなくてね。",
+          "kana": "うん、べんりだったんだけど、おおどおりにめんしていてよるもうるさかったんだ。ざいたくきんむがふえて、しゅうちゅうできなくてね。",
+          "vi": "Ừ, tiện thật nhưng sát đường lớn nên tối cũng ồn lắm. Giờ làm việc tại nhà nhiều hơn nên không tập trung nổi."
+        }
+      ],
+      "question": "Lý do chính khiến người nam chuyển nhà là gì?",
+      "options": [
+        {
+          "id": "A",
+          "text": "Vì muốn sống gần nhà bố mẹ hơn"
+        },
+        {
+          "id": "B",
+          "text": "Vì nhà cũ quá ồn, khó tập trung làm việc tại nhà"
+        },
+        {
+          "id": "C",
+          "text": "Vì tiền thuê nhà cũ tăng quá cao"
+        },
+        {
+          "id": "D",
+          "text": "Vì nhà cũ quá xa ga tàu điện"
+        }
+      ],
+      "correctAnswer": "B",
+      "explanation": "Người nam nói rõ 「うるさかった」「在宅勤務が増えて集中できなくて」. Đáp án đúng là B.",
+      "keyword": "うるさかった và 集中できなくて",
+      "tip": "Trong N3 Mondai 2, câu trả lời thường nằm ngay sau từ nối tương phản 「〜んだけど」.",
+      "level": "N3"
+    },
+    {
       "id": "N3_3",
       "level": "N3",
       "lesson": 3,
@@ -7561,6 +8331,48 @@ export const listeningTracksByLevel = {
       "explanation": "Nhân vật A nhấn mạnh: 「事前の準備と正確な情報確認が最も大切です」(Chuẩn bị trước và xác nhận chuẩn xác là quan trọng nhất). Đáp án đúng là B.",
       "keyword": "Thủ tục đăng ký thẻ cư trú tại tòa thị chính & 事前準備",
       "tip": "Tập trung bắt các từ nối mang tính kết luận như 「最も大切」「やはり」「結論として」."
+    },
+    {
+      "id": 5014,
+      "lesson": 3,
+      "partName": "Mondai 4 - Phản xạ nhanh",
+      "mondaiType": "mondai4",
+      "topic": "Bài 03 - Phần 2: Mondai 4 - Phản xạ kính ngữ công sở",
+      "situation": "Đồng nghiệp nhắc bạn về tập hồ sơ bạn sắp mang sang phòng họp.",
+      "audioText": "あ、その荷物重そうですね。お持ちしましょうか。",
+      "dialogue": [
+        {
+          "speaker": "Đồng nghiệp",
+          "role": "A",
+          "kanji": "あ、その荷物重そうですね。お持ちしましょうか。",
+          "kana": "あ、そのにもつおもそうですね。おもちしましょうか。",
+          "vi": "À, đồ đó trông nặng quá. Để tôi mang giúp bạn nhé?"
+        }
+      ],
+      "question": "Hãy chọn câu đáp lại lịch sự và tự nhiên nhất:",
+      "options": [
+        {
+          "id": "A",
+          "text": "すみません、助かります。お願いします。"
+        },
+        {
+          "id": "B",
+          "text": "はい、重かったですよ。"
+        },
+        {
+          "id": "C",
+          "text": "いいえ、持ってあげます。"
+        },
+        {
+          "id": "D",
+          "text": "どういたしまして。"
+        }
+      ],
+      "correctAnswer": "A",
+      "explanation": "Khi người khác đề nghị giúp đỡ 「お持ちしましょうか」, đáp cảm kích 「すみません、助かります」(Xin lỗi làm phiền, may quá). Đáp án đúng là A.",
+      "keyword": "お持ちしましょうか và 助かります",
+      "tip": "Cụm 「助かります」(thật may quá / giúp tôi nhiều quá) xuất hiện rất thường xuyên trong JLPT N3.",
+      "level": "N3"
     },
     {
       "id": "N3_4",

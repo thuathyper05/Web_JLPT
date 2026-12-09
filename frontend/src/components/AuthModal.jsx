@@ -26,6 +26,18 @@ export default function AuthModal() {
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [regNonce, setRegNonce] = useState(function () {
+    return String(Date.now()).slice(-6);
+  });
+
+  useEffect(function () {
+    if (authMode === 'register') {
+      setEmail('');
+      setPassword('');
+      setConfirmPassword('');
+      setRegNonce(String(Date.now()).slice(-6));
+    }
+  }, [authMode, authModalOpen]);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
@@ -380,9 +392,9 @@ export default function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-950/60 backdrop-blur-md animate-in fade-in">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-900/30 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className="w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-pink-100 overflow-hidden relative flex flex-col md:flex-row max-h-[92vh] overflow-y-auto"
+        className="w-full max-w-4xl bg-[#fffdfb] rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] border border-stone-200/90 overflow-hidden relative flex flex-col md:flex-row max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close Button */}
@@ -395,72 +407,71 @@ export default function AuthModal() {
           <X size={20} />
         </button>
 
-        {/* ── LEFT COLUMN: BRANDING & SYSTEM IDENTITY ── */}
-        <div className="hidden md:flex md:w-5/12 bg-gradient-to-b from-rose-50/70 via-pink-50/30 to-white text-slate-800 p-8 flex-col justify-between relative overflow-hidden border-r border-pink-100/80">
-          {/* Subtle Cherry Blossom Calligraphy Watermark */}
-          <div className="absolute right-3 top-8 text-pink-200/20 font-jp font-black text-9xl pointer-events-none select-none">
-            桜
-          </div>
-          <div className="absolute -bottom-10 -left-10 w-44 h-44 rounded-full bg-pink-200/30 blur-3xl pointer-events-none" />
+        {/* ── LEFT COLUMN: NHẬT BẢN SÁNG THANH LỊCH, KHÔNG PHONG CÁCH AI ── */}
+        <div
+          className="hidden md:flex md:w-5/12 text-slate-800 p-8 flex-col justify-between relative overflow-hidden border-r border-stone-200/80"
+          style={{ background: 'linear-gradient(155deg, #fff6f8 0%, #ffffff 55%, #fff9f0 100%)' }}
+        >
+          <svg viewBox="0 0 360 520" className="pointer-events-none select-none absolute inset-0 w-full h-full opacity-60" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+            <defs>
+              <pattern id="authSeigaiha" x="0" y="0" width="48" height="24" patternUnits="userSpaceOnUse">
+                <path d="M0 24 A24 24 0 0 1 48 24" fill="none" stroke="#fda4af" strokeWidth="0.9" opacity="0.28" />
+                <path d="M8 24 A16 16 0 0 1 40 24" fill="none" stroke="#fda4af" strokeWidth="0.9" opacity="0.2" />
+              </pattern>
+            </defs>
+            <g className="jp-anim-seigaiha">
+              <rect width="420" height="520" fill="url(#authSeigaiha)" />
+            </g>
+            <g className="jp-petal-1">
+              <ellipse cx="275" cy="90" rx="5.5" ry="2.8" fill="#f472b6" opacity="0.65" />
+            </g>
+            <g className="jp-petal-2">
+              <ellipse cx="315" cy="140" rx="4.5" ry="2.4" fill="#fb7185" opacity="0.55" />
+            </g>
+          </svg>
 
-          {/* Top Brand Logo */}
-          <div className="relative z-10 space-y-3">
-            <div className="flex items-center">
-              <div className="bg-white p-2 rounded-2xl shadow-xs border border-pink-200/60 inline-flex items-center justify-center">
-                <img
-                  src="/hyper_logo.png"
-                  alt="HYPER JP"
-                  className="h-10 w-auto object-contain"
-                />
-              </div>
+          <div className="relative z-10 space-y-4">
+            <div className="bg-white/95 px-3 py-2 rounded-2xl shadow-2xs border border-rose-100 inline-flex items-center justify-center">
+              <img src="/hyper_logo.png" alt="HYPER JP" className="h-9 w-auto object-contain" />
             </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-extrabold text-slate-900 tracking-tight leading-snug mb-0">
+                Học tiếng Nhật bài bản từ N5 đến N1
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed mb-0">
+                Lưu tiến độ từ vựng, chuỗi ngày học và kết quả thi thử JLPT trên mọi thiết bị.
+              </p>
+            </div>
+          </div>
 
-            <p className="text-xs text-slate-600 font-medium leading-relaxed">
-              Nền tảng học và luyện thi tiếng Nhật thông minh với giáo trình N5 đến N1, trợ lý AI Sensei và đồng bộ tiến độ an toàn.
+          <div className="relative z-10 space-y-3 my-6">
+            <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700">
+              <span className="w-6 h-6 rounded-lg bg-white border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                <Check size={13} className="stroke-[2.5]" />
+              </span>
+              <span>Giáo trình Minna, Kanji nét viết và Trợ từ</span>
+            </div>
+            <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700">
+              <span className="w-6 h-6 rounded-lg bg-white border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                <Check size={13} className="stroke-[2.5]" />
+              </span>
+              <span>Đề thi thử chuẩn cấu trúc JLPT từng phần</span>
+            </div>
+            <div className="flex items-center gap-2.5 text-xs font-semibold text-slate-700">
+              <span className="w-6 h-6 rounded-lg bg-white border border-rose-200/80 text-rose-600 flex items-center justify-center shrink-0">
+                <Check size={13} className="stroke-[2.5]" />
+              </span>
+              <span>Đồng bộ sổ tay từ sai và chuỗi học tự động</span>
+            </div>
+          </div>
+
+          <div className="relative z-10 pt-4 border-t border-rose-100/90">
+            <p className="font-jp text-xs font-semibold text-slate-700 mb-0.5">
+              七転び八起き
             </p>
-          </div>
-
-          {/* Middle Value Props */}
-          <div className="relative z-10 space-y-4 my-6">
-            <div className="flex items-start gap-3 bg-white/70 p-3 rounded-2xl border border-pink-100/70 shadow-xs">
-              <div className="w-8 h-8 rounded-xl bg-pink-100/80 text-pink-600 flex items-center justify-center shrink-0">
-                <BookOpen size={16} />
-              </div>
-              <div>
-                <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Giáo trình Minna no Nihongo chuẩn</h4>
-                <p className="text-[11px] text-slate-500 mb-0">Hơn 1.500 từ vựng và bài tập từ N5 phát triển tới N1.</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 bg-white/70 p-3 rounded-2xl border border-pink-100/70 shadow-xs">
-              <div className="w-8 h-8 rounded-xl bg-rose-100/80 text-rose-600 flex items-center justify-center shrink-0">
-                <Sparkles size={16} />
-              </div>
-              <div>
-                <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Trợ lý gia sư AI Sensei 24/7</h4>
-                <p className="text-[11px] text-slate-500 mb-0">Giải đáp ngữ pháp, luyện đàm thoại và phân tích câu thông minh.</p>
-              </div>
-            </div>
-
-            <div className="flex items-start gap-3 bg-white/70 p-3 rounded-2xl border border-pink-100/70 shadow-xs">
-              <div className="w-8 h-8 rounded-xl bg-purple-100/80 text-purple-600 flex items-center justify-center shrink-0">
-                <Zap size={16} />
-              </div>
-              <div>
-                <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Đồng bộ tiến độ học tập thực tế</h4>
-                <p className="text-[11px] text-slate-500 mb-0">Lưu trữ đám mây, không bao giờ bị mất chuỗi ngày và từ đã học.</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Bottom Proverb */}
-          <div className="relative z-10 pt-3 border-t border-pink-100">
-            <p className="text-[11px] font-medium text-slate-500 italic leading-relaxed mb-0.5">
-              "七転び八起き (Nana korobi ya oki) - Ngã bảy lần, đứng dậy tám lần."
+            <p className="text-[11px] text-slate-500 italic mb-0">
+              Ngã bảy lần, đứng dậy tám lần.
             </p>
-            <span className="text-[10px] text-pink-600 font-bold uppercase tracking-wider block">
-              Đồng hành cùng hơn 12.000 học viên
-            </span>
           </div>
         </div>
 
@@ -479,26 +490,22 @@ export default function AuthModal() {
             </div>
 
             {/* Header Title */}
-            <div className="mb-6">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider mb-2 border border-pink-100">
-                <User size={13} className="text-pink-600" />
-                <span>TÀI KHOẢN HỌC VIÊN</span>
-              </div>
-              <h2 className="text-2xl font-black text-slate-900 tracking-tight">
-                {authMode === 'login' && 'Đăng nhập vào hệ thống'}
-                {authMode === 'register' && 'Tạo tài khoản học viên mới'}
-                {authMode === 'forgot' && 'Cấp lại mật khẩu tài khoản'}
+            <div className="mb-5">
+              <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 tracking-tight mb-1">
+                {authMode === 'login' && 'Đăng nhập'}
+                {authMode === 'register' && 'Tạo tài khoản'}
+                {authMode === 'forgot' && 'Quên mật khẩu'}
               </h2>
-              <p className="text-xs text-slate-500 mt-1 mb-0">
-                {authMode === 'login' && 'Chào mừng bạn trở lại! Tiếp tục hành trình chinh phục tiếng Nhật.'}
-                {authMode === 'register' && 'Điền thông tin bên dưới để khởi tạo tài khoản và đồng bộ tiến độ.'}
-                {authMode === 'forgot' && 'Nhập email đã đăng ký để nhận mã OTP xác thực và thiết lập mật khẩu mới.'}
+              <p className="text-xs text-slate-500 mb-0">
+                {authMode === 'login' && 'Tiếp tục lộ trình học và đồng bộ dữ liệu của bạn.'}
+                {authMode === 'register' && 'Tạo tài khoản miễn phí để lưu tiến độ học tập.'}
+                {authMode === 'forgot' && 'Nhập email đã đăng ký để nhận mã xác thực OTP.'}
               </p>
             </div>
 
             {/* Tab Switcher Pills */}
             {authMode !== 'forgot' && (
-              <div className="flex p-1 bg-slate-100 rounded-2xl mb-6">
+              <div className="ui-seg-group w-full grid grid-cols-2 mb-5">
                 <button
                   type="button"
                   onClick={() => { sounds.playFlip(); setAuthMode('login'); setError(''); setSuccessMsg(''); }}
@@ -539,10 +546,17 @@ export default function AuthModal() {
               </div>
             )}
 
-            {/* Form */}
-            <form onSubmit={handleFormSubmit} className="space-y-4">
-              {/* Register: Student Name */}
-              {authMode === 'register' && (
+            {/* Form: tách riêng <div> cho chế độ Đăng ký để trình duyệt tuyệt đối không gắn menu chọn mật khẩu lưu sẵn */}
+            {authMode === 'register' ? (
+              <div
+                className="space-y-4"
+                onKeyDown={function (e) {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleFormSubmit(e);
+                  }
+                }}
+              >
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Họ và tên học viên
@@ -551,17 +565,137 @@ export default function AuthModal() {
                     <User size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="text"
-                      required
+                      name={'hv_name_' + regNonce}
+                      autoComplete="off"
                       placeholder="Ví dụ: Nguyễn Văn Nhật"
                       value={username}
-                      onChange={(e) => setUsername(e.target.value)}
+                      onChange={function (e) { setUsername(e.target.value); }}
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white"
                     />
                   </div>
                 </div>
-              )}
 
-              {/* Email (Login, Register, or Forgot Request Step) */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Địa chỉ Email
+                  </label>
+                  <div className="relative">
+                    <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      name={'hv_addr_' + regNonce}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      placeholder="Nhập địa chỉ gmail của bạn"
+                      value={email}
+                      onChange={function (e) { setEmail(e.target.value); }}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Mật khẩu
+                  </label>
+                  <div className="relative">
+                    <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      name={'hv_key_' + regNonce}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      placeholder="Nhập mật khẩu mới"
+                      value={password}
+                      onChange={function (e) { setPassword(e.target.value); }}
+                      className={'w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white ' + (!showPassword ? 'mask-secret-input' : '')}
+                    />
+                    <button
+                      type="button"
+                      onClick={function () { setShowPassword(!showPassword); }}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                  {password && (
+                    <div className="mt-2 p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
+                      <div className="flex justify-between text-[10.5px] font-bold">
+                        <span className="text-slate-500">Độ mạnh mật khẩu:</span>
+                        <span className={strengthScore >= 3 ? 'text-emerald-600' : strengthScore === 2 ? 'text-amber-500' : 'text-rose-500'}>
+                          {strengthScore >= 3 ? 'Mạnh' : strengthScore === 2 ? 'Trung bình' : 'Yếu'}
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden flex gap-0.5">
+                        <div className={'h-full flex-1 ' + (strengthScore >= 1 ? 'bg-rose-500' : 'bg-slate-200')} />
+                        <div className={'h-full flex-1 ' + (strengthScore >= 2 ? 'bg-amber-500' : 'bg-slate-200')} />
+                        <div className={'h-full flex-1 ' + (strengthScore >= 3 ? 'bg-emerald-500' : 'bg-slate-200')} />
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                    Xác nhận lại mật khẩu
+                  </label>
+                  <div className="relative">
+                    <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      name={'hv_cf_' + regNonce}
+                      autoComplete="off"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
+                      data-bwignore="true"
+                      placeholder="Nhập lại mật khẩu để xác nhận"
+                      value={confirmPassword}
+                      onChange={function (e) { setConfirmPassword(e.target.value); }}
+                      className={
+                        'w-full pl-10 pr-10 py-2.5 rounded-xl border text-xs focus:outline-none focus:ring-2 transition-all bg-white ' +
+                        (!showConfirmPassword ? 'mask-secret-input ' : '') +
+                        (confirmPassword && !isPasswordMatch
+                          ? 'border-rose-300 focus:ring-rose-500/30 focus:border-rose-500'
+                          : confirmPassword && isPasswordMatch
+                          ? 'border-emerald-300 focus:ring-emerald-500/30 focus:border-emerald-500'
+                          : 'border-slate-200 focus:ring-pink-500/30 focus:border-pink-500')
+                      }
+                    />
+                    <button
+                      type="button"
+                      onClick={function () { setShowConfirmPassword(!showConfirmPassword); }}
+                      className="absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
+                    >
+                      {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={handleFormSubmit}
+                  className="w-full py-3 bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 hover:brightness-110 text-white font-extrabold text-sm shadow-lotus transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {loading ? <Loader2 size={18} className="animate-spin" /> : <span>Đăng ký tài khoản</span>}
+                </button>
+              </div>
+            ) : (
+            <form onSubmit={handleFormSubmit} className="space-y-4">
+              {/* Email (Login or Forgot Request Step) */}
               {(authMode !== 'forgot' || forgotStep === 'request') && (
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
@@ -571,10 +705,12 @@ export default function AuthModal() {
                     <Mail size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       type="email"
+                      name="email"
+                      autoComplete="email"
                       required
                       placeholder="name@example.com"
                       value={email}
-                      onChange={(e) => setEmail(e.target.value)}
+                      onChange={function (e) { setEmail(e.target.value); }}
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white"
                     />
                   </div>
@@ -656,12 +792,19 @@ export default function AuthModal() {
                   <div className="relative">
                     <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
-                      type={showPassword ? 'text' : 'password'}
+                      type={authMode === 'register' ? 'text' : (showPassword ? 'text' : 'password')}
+                      name={authMode === 'register' ? 'reg_secret_key_field' : 'password'}
+                      autoComplete={authMode === 'login' ? 'current-password' : 'one-time-code'}
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-form-type="other"
                       required
                       placeholder={authMode === 'forgot' ? 'Nhập mật khẩu mới' : 'Nhập mật khẩu'}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white"
+                      onChange={function (e) { setPassword(e.target.value); }}
+                      className={'w-full pl-10 pr-10 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/30 focus:border-pink-500 transition-all bg-white ' + (authMode === 'register' && !showPassword ? 'mask-secret-input' : '')}
                     />
                     <button
                       type="button"
@@ -708,12 +851,21 @@ export default function AuthModal() {
                   <div className="relative">
                     <KeyRound size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
-                      type={showConfirmPassword ? 'text' : 'password'}
+                      type={authMode === 'register' ? 'text' : (showConfirmPassword ? 'text' : 'password')}
+                      name="reg_confirm_secret_field"
+                      autoComplete="one-time-code"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-form-type="other"
                       required
                       placeholder="Nhập lại mật khẩu để xác nhận"
                       value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      onChange={function (e) { setConfirmPassword(e.target.value); }}
                       className={`w-full pl-10 pr-10 py-2.5 rounded-xl border text-xs focus:outline-none focus:ring-2 transition-all bg-white ${
+                        authMode === 'register' && !showConfirmPassword ? 'mask-secret-input ' : ''
+                      }${
                         confirmPassword && !isPasswordMatch
                           ? 'border-rose-300 focus:ring-rose-500/30 focus:border-rose-500'
                           : confirmPassword && isPasswordMatch
@@ -845,6 +997,7 @@ export default function AuthModal() {
                 </>
               )}
             </form>
+            )}
           </div>
 
           {/* Footer note */}

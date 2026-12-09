@@ -103,79 +103,70 @@ export default function NotebookPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-5xl mx-auto pb-16 animate-in fade-in duration-300">
-      {/* ── 1. HEADER BANNER ── */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/50 font-jp font-black text-8xl pointer-events-none select-none">
-          記
-        </div>
-
-        <div className="relative z-10">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider mb-2.5">
-            <Bookmark size={13} className="text-pink-600" />
-            <span>SỔ TAY CÁ NHÂN - GHI NHỚ N5</span>
-          </div>
-
-          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug mb-1.5">
-            Sổ Tay Từ Vựng & Ôn Tập Từ Sai
+    <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto pb-16 page-reveal">
+      {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            Sổ tay từ vựng
           </h1>
-          <p className="text-xs sm:text-sm text-slate-500 max-w-2xl mb-4">
-            Theo dõi danh sách các từ vựng cần củng cố, bộ sưu tập từ yêu thích và toàn bộ kho từ bạn đã chinh phục thành công.
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Cần ôn {reviewWords.length} | Yêu thích {favoriteWords.length} | Đã thuộc {masteredWords.length}
           </p>
-
-          {/* Subtabs Selector */}
-          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-pink-50">
-            <button
-              type="button"
-              onClick={() => { sounds.playFlip(); setActiveSubTab('review'); }}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeSubTab === 'review'
-                  ? 'bg-rose-500 text-white shadow-lotus'
-                  : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100/70 hover:text-pink-600'
-              }`}
-            >
-              <Flame size={15} fill={activeSubTab === 'review' ? 'white' : '#f43f5e'} />
-              <span>Cần ôn lại ({reviewWords.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { sounds.playFlip(); setActiveSubTab('favorites'); }}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeSubTab === 'favorites'
-                  ? 'bg-amber-500 text-white shadow-md'
-                  : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100/70 hover:text-pink-600'
-              }`}
-            >
-              <Star size={15} fill={activeSubTab === 'favorites' ? 'white' : '#f59e0b'} />
-              <span>Yêu thích ({favoriteWords.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => { sounds.playFlip(); setActiveSubTab('mastered'); }}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeSubTab === 'mastered'
-                  ? 'bg-emerald-600 text-white shadow-md'
-                  : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100/70 hover:text-pink-600'
-              }`}
-            >
-              <CheckCircle2 size={15} />
-              <span>Đã thành thạo ({masteredWords.length})</span>
-            </button>
-
-            {filteredWords.length > 0 && activeSubTab === 'review' && (
-              <button
-                type="button"
-                onClick={handleStartReviewFlashcard}
-                className="ml-auto px-4 py-2 rounded-xl bg-gradient-to-r from-pink-600 to-rose-500 text-white font-bold text-xs shadow-lotus hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer"
-              >
-                <Layers size={14} />
-                <span>Luyện Flashcard ngay</span>
-              </button>
-            )}
-          </div>
         </div>
+
+        {filteredWords.length > 0 && activeSubTab === 'review' && (
+          <button
+            type="button"
+            onClick={handleStartReviewFlashcard}
+            className="min-h-[36px] px-3.5 bg-pink-600 hover:bg-pink-700 text-white font-bold text-xs shadow-2xs inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Layers size={14} />
+            <span>Ôn Flashcard</span>
+          </button>
+        )}
+      </div>
+
+      {/* Subtabs Selector */}
+      <div className="ui-card p-2.5 sm:p-3 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={() => { sounds.playFlip(); setActiveSubTab('review'); }}
+          className={`px-3.5 py-2 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeSubTab === 'review'
+              ? 'bg-rose-500 text-white shadow-xs'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Flame size={14} fill={activeSubTab === 'review' ? 'white' : '#f43f5e'} />
+          <span>Cần ôn lại ({reviewWords.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { sounds.playFlip(); setActiveSubTab('favorites'); }}
+          className={`px-3.5 py-2 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeSubTab === 'favorites'
+              ? 'bg-amber-500 text-white shadow-xs'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Star size={14} fill={activeSubTab === 'favorites' ? 'white' : '#f59e0b'} />
+          <span>Yêu thích ({favoriteWords.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => { sounds.playFlip(); setActiveSubTab('mastered'); }}
+          className={`px-3.5 py-2 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeSubTab === 'mastered'
+              ? 'bg-emerald-600 text-white shadow-xs'
+              : 'bg-slate-50 text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <CheckCircle2 size={14} />
+          <span>Đã thành thạo ({masteredWords.length})</span>
+        </button>
       </div>
 
       {/* ── 2. FILTER & SEARCH BAR ── */}

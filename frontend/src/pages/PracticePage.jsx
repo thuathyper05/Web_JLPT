@@ -192,152 +192,106 @@ export default function PracticePage() {
   return (
     <div className="space-y-6 max-w-4xl mx-auto pb-16 animate-in fade-in duration-300">
       {/* ── 1. HEADER BANNER ── */}
-      <div className="p-6 sm:p-8 rounded-3xl bg-white border border-pink-100 shadow-sm relative overflow-hidden">
-        <div className="absolute right-4 top-2 text-pink-100/50 font-jp font-black text-8xl pointer-events-none select-none">
-          打
+      {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight mb-0">
+            Luyện gõ tiếng Nhật {currentLevel || 'N5'}
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5 mb-0">
+            Gõ Romaji tự chuyển sang Hiragana / Katakana | {words.length} từ
+          </p>
         </div>
 
-        <div className="relative z-10 space-y-3">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-50 text-pink-700 font-extrabold text-[11px] uppercase tracking-wider border border-pink-100">
-            <Keyboard size={13} className="text-pink-600" />
-            <span>PHẢN XẠ BÀN PHÍM - ROMAJI SANG KANA (HIRAGANA / KATAKANA)</span>
-          </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <select
+            value={lessonChoice}
+            onChange={(e) => {
+              sounds.playFlip();
+              setLessonChoice(e.target.value);
+            }}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 cursor-pointer shadow-2xs focus:outline-none focus:ring-2 focus:ring-pink-500"
+          >
+            <option value="all">Tất cả bài ({currentLevel || 'N5'})</option>
+            {(currentLevel === 'N4'
+              ? Array.from({ length: 25 }, (_, i) => i + 26)
+              : currentLevel === 'N3'
+              ? Array.from({ length: 20 }, (_, i) => i + 1)
+              : currentLevel === 'N2' || currentLevel === 'N1'
+              ? Array.from({ length: 15 }, (_, i) => i + 1)
+              : Array.from({ length: 25 }, (_, i) => i + 1)
+            ).map((n) => (
+              <option key={n} value={n}>
+                Bài {n < 10 ? `0${n}` : n}
+              </option>
+            ))}
+          </select>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug">
-                Luyện Gõ Tiếng Nhật (Romaji sang Kana)
-              </h1>
-              <p className="text-xs text-slate-500 mb-0 mt-0.5">
-                Gõ ký tự Latinh (Romaji) máy tự chuyển thành Hiragana theo thời gian thực, rèn phản xạ chính tả cực nhanh.
-              </p>
-            </div>
+          <button
+            type="button"
+            onClick={handleShuffle}
+            className="min-h-[36px] px-2.5 border border-slate-200 bg-white text-slate-700 hover:border-pink-300 hover:text-pink-600 transition-colors cursor-pointer shadow-2xs"
+            title="Xáo trộn ngẫu nhiên"
+          >
+            <Shuffle size={15} />
+          </button>
+        </div>
+      </div>
 
-            {/* Lesson Selector + View Type + Shuffle */}
-            <div className="flex items-center gap-2 shrink-0">
-              <select
-                value={lessonChoice}
-                onChange={(e) => {
-                  sounds.playFlip();
-                  setLessonChoice(e.target.value);
-                }}
-                className="px-3.5 py-2 rounded-xl border border-pink-200 bg-white text-xs font-bold text-slate-800 cursor-pointer shadow-sm focus:outline-none focus:ring-2 focus:ring-pink-500"
-              >
-                <option value="all">Tất cả bài học (Cấp độ {currentLevel || 'N5'})</option>
-                {(currentLevel === 'N4'
-                  ? Array.from({ length: 25 }, (_, i) => i + 26)
-                  : currentLevel === 'N3'
-                  ? Array.from({ length: 20 }, (_, i) => i + 1)
-                  : currentLevel === 'N2' || currentLevel === 'N1'
-                  ? Array.from({ length: 15 }, (_, i) => i + 1)
-                  : Array.from({ length: 25 }, (_, i) => i + 1)
-                ).map((n) => (
-                  <option key={n} value={n}>
-                    Bài {n < 10 ? `0${n}` : n}
-                  </option>
-                ))}
-              </select>
+      <div className="ui-card p-3 sm:p-3.5">
+        <div className="space-y-3">
 
+          {/* Thanh chọn chế độ gõ chuẩn .ui-seg-group */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="ui-seg-group">
               <button
                 type="button"
-                onClick={handleShuffle}
-                className="p-2 rounded-xl border border-pink-200 bg-white text-pink-700 hover:bg-pink-50 transition-colors cursor-pointer shadow-sm"
-                title="Xáo trộn ngẫu nhiên"
-              >
-                <Shuffle size={15} />
-              </button>
-            </div>
-          </div>
-
-          {/* Primary View Switcher: Luyện Từng Từ vs Luyện Toàn Bài */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-pink-50">
-            <div className="flex items-center p-1 bg-pink-50/70 rounded-xl border border-pink-100">
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playFlip();
-                  setViewType('single');
-                }}
-                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                  viewType === 'single'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
+                onClick={function () { sounds.playFlip(); setViewType('single'); }}
+                className={viewType === 'single' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
               >
                 <Layers size={13} />
                 <span>Luyện từng từ</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  sounds.playFlip();
-                  setViewType('sheet');
-                }}
-                className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                  viewType === 'sheet'
-                    ? 'bg-white text-pink-600 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
+                onClick={function () { sounds.playFlip(); setViewType('sheet'); }}
+                className={viewType === 'sheet' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
               >
                 <ListOrdered size={13} />
-                <span>Luyện toàn bài ({words.length} từ)</span>
+                <span>Toàn bài ({words.length})</span>
               </button>
             </div>
 
-            {/* In Single Mode: Prompt Mode Tabs */}
             {viewType === 'single' && (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="ui-seg-group">
                 <button
                   type="button"
-                  onClick={() => {
-                    sounds.playFlip();
-                    setPracticeMode('vi_to_kana');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    practiceMode === 'vi_to_kana'
-                      ? 'bg-pink-600 text-white shadow-lotus'
-                      : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100 hover:text-pink-600'
-                  }`}
+                  onClick={function () { sounds.playFlip(); setPracticeMode('vi_to_kana'); }}
+                  className={practiceMode === 'vi_to_kana' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
                 >
                   Nghĩa Việt sang Kana
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    sounds.playFlip();
-                    setPracticeMode('kanji_to_kana');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    practiceMode === 'kanji_to_kana'
-                      ? 'bg-pink-600 text-white shadow-lotus'
-                      : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100 hover:text-pink-600'
-                  }`}
+                  onClick={function () { sounds.playFlip(); setPracticeMode('kanji_to_kana'); }}
+                  className={practiceMode === 'kanji_to_kana' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
                 >
                   Chữ Hán sang Kana
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    sounds.playFlip();
-                    setPracticeMode('audio_to_kana');
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 ${
-                    practiceMode === 'audio_to_kana'
-                      ? 'bg-pink-600 text-white shadow-lotus'
-                      : 'bg-pink-50/60 text-slate-600 hover:bg-pink-100 hover:text-pink-600'
-                  }`}
+                  onClick={function () { sounds.playFlip(); setPracticeMode('audio_to_kana'); }}
+                  className={practiceMode === 'audio_to_kana' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
                 >
                   <Ear size={13} />
-                  <span>Nghe âm sang Kana</span>
+                  <span>Nghe âm</span>
                 </button>
               </div>
             )}
 
             <button
               type="button"
-              onClick={() => setShowRomajiGuide(!showRomajiGuide)}
+              onClick={function () { setShowRomajiGuide(!showRomajiGuide); }}
               className="text-xs font-bold text-slate-500 hover:text-pink-600 flex items-center gap-1 cursor-pointer ml-auto"
             >
               <Info size={13} />
@@ -378,126 +332,114 @@ export default function PracticePage() {
             <p className="text-xs font-bold text-slate-400">Đang chuẩn bị đề thi gõ...</p>
           </div>
         ) : currentWord ? (
-          <div className="p-6 sm:p-10 rounded-3xl bg-white border border-pink-100 shadow-lotus space-y-6 text-center max-w-2xl mx-auto relative overflow-hidden">
-            {/* Top Progress Bar across Card */}
-            <div className="absolute top-0 left-0 right-0 h-1.5 bg-pink-100">
+          <div className={`p-6 sm:p-9 rounded-3xl bg-gradient-to-b from-white via-white to-rose-50/35 border shadow-lotus space-y-6 text-center max-w-2xl mx-auto relative overflow-hidden transition-all duration-300 ${feedback === 'correct' ? 'border-emerald-300 ring-4 ring-emerald-100/70' : feedback === 'wrong' ? 'border-rose-300 ring-4 ring-rose-100/70' : 'border-pink-200/80'}`}>
+            {/* Thanh tiến độ mảnh tinh tế */}
+            <div className="absolute top-0 left-0 right-0 h-1 bg-slate-100">
               <div
-                className="h-full bg-gradient-to-r from-pink-600 to-rose-500 transition-all duration-300"
+                className="h-full bg-pink-600 transition-all duration-300"
                 style={{ width: `${((currentIndex + 1) / words.length) * 100}%` }}
               />
             </div>
 
-            {/* Top Status HUD */}
-            <div className="flex justify-between items-center text-xs font-bold text-slate-400 pt-1">
-              <span className="bg-pink-50 text-pink-700 px-3 py-1 rounded-full border border-pink-100">
-                Bài {currentWord.lesson_number} - Từ {currentIndex + 1} / {words.length}
+            {/* Trạng thái gọn sạch */}
+            <div className="flex justify-between items-center text-xs font-semibold text-slate-500 pt-1">
+              <span>
+                Bài {currentWord.lesson_number} | Từ {currentIndex + 1}/{words.length}
               </span>
 
               <div className="flex items-center gap-3">
                 {streak >= 2 && (
-                  <span className="flex items-center gap-1 text-amber-500 font-black animate-pulse">
-                    <Flame size={15} fill="#f59e0b" />
+                  <span className="inline-flex items-center gap-1 text-amber-600 font-bold">
+                    <Flame size={14} fill="#d97706" />
                     <span>Chuỗi {streak}</span>
                   </span>
                 )}
-                <span className="text-emerald-600 font-black">{score} đúng</span>
+                <span className="text-emerald-700 font-bold">{score} đúng</span>
               </div>
             </div>
 
-            {/* Prompt Display Area */}
-            <div className="space-y-2 py-4">
+            {/* Khu vực hiển thị từ cần gõ thanh lịch */}
+            <div className="space-y-2 py-3">
               {practiceMode === 'vi_to_kana' && (
                 <>
-                  <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                    NGHĨA TIẾNG VIỆT
+                  <span className="text-xs font-medium text-slate-400 block">
+                    Nghĩa tiếng Việt
                   </span>
-                  <h2 className="text-2xl sm:text-4xl font-black text-pink-700 leading-snug px-2">
+                  <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 leading-snug px-2">
                     {currentWord.clean_vietnamese || currentWord.vietnamese}
                   </h2>
                   {currentWord.kanji && currentWord.kanji !== '-' && currentWord.kanji !== '–' && /[\u4E00-\u9FAF]/.test(currentWord.kanji) && (
-                    <div className="font-jp text-slate-500 text-sm font-semibold pt-1 flex flex-col sm:flex-row items-center justify-center gap-1.5">
-                      <span>Chữ Hán:</span>
-                      <FuriganaWord
-                        kanji={currentWord.kanji}
-                        kana={currentWord.clean_kana || currentWord.kana}
-                        showRomaji={false} forceFurigana={true}
-                        size="lg"
-                      />
+                    <div className="font-jp text-slate-600 text-base font-medium pt-1 inline-flex items-center justify-center gap-2 px-3.5 py-1 rounded-xl bg-slate-50 border border-slate-200/80">
+                      <span className="text-[11px] font-sans font-bold text-slate-400">Hán tự</span>
+                      <span className="text-lg font-bold text-slate-800">{currentWord.kanji}</span>
                     </div>
                   )}
-
                 </>
               )}
 
               {practiceMode === 'kanji_to_kana' && (
                 <>
-                  <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                    ĐỌC CHỮ HÁN / TỪ VỰNG SANG KANA
+                  <span className="text-xs font-medium text-slate-400 block">
+                    Gõ cách đọc Kana
                   </span>
                   <h2 className="text-4xl sm:text-5xl font-black font-jp text-slate-900">
                     {(currentWord.kanji && currentWord.kanji !== '-' && currentWord.kanji !== '–') ? currentWord.kanji : (currentWord.clean_kana || currentWord.kana)}
                   </h2>
-                  <div className="text-xs text-slate-500 font-semibold pt-1">
-                    Nghĩa: {currentWord.clean_vietnamese || currentWord.vietnamese}
+                  <div className="text-xs text-slate-500 font-medium pt-1">
+                    {currentWord.clean_vietnamese || currentWord.vietnamese}
                   </div>
-
                 </>
               )}
 
               {practiceMode === 'audio_to_kana' && (
                 <div className="space-y-3">
-                  <span className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider block">
-                    NGHE PHÁT ÂM TOKYO VÀ GÕ KANA
+                  <span className="text-xs font-medium text-slate-400 block">
+                    Nghe phát âm và gõ Kana
                   </span>
                   <button
                     type="button"
                     onClick={() => speakJapanese(currentWord.clean_kana || currentWord.kana || currentWord.kanji)}
-                    className="w-16 h-16 sm:w-20 sm:h-20 mx-auto rounded-3xl bg-gradient-to-tr from-pink-600 to-rose-500 text-white flex items-center justify-center shadow-lotus hover:scale-105 active:scale-95 transition-all cursor-pointer"
+                    className="w-16 h-16 mx-auto bg-pink-600 hover:bg-pink-700 text-white flex items-center justify-center shadow-sm transition-all active:scale-95 cursor-pointer"
                     title="Nhấn để nghe lại phát âm"
                   >
-                    <Volume2 size={32} />
+                    <Volume2 size={28} />
                   </button>
-                  <p className="text-xs text-slate-400">
-                    Nhấn vào loa để nghe lại nếu chưa rõ
-                  </p>
                 </div>
               )}
             </div>
 
-            {/* Optional First Kana Hint */}
             {showHint && (
-              <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold animate-in fade-in inline-flex items-center gap-1.5">
-                <Eye size={14} className="text-amber-600" />
-                <span>Gợi ý ký tự đầu: </span>
-                <strong className="text-base font-jp text-pink-700 ml-1">「{firstKanaHint}」</strong>
+              <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold inline-flex items-center gap-1.5">
+                <Eye size={13} className="text-amber-600" />
+                <span>Chữ đầu:</span>
+                <strong className="text-sm font-jp text-pink-700">「{firstKanaHint}」</strong>
               </div>
             )}
 
-            {/* Typing Form */}
+            {/* Khung gõ tối giản chuẩn studio */}
             <form onSubmit={handleCheck} className="max-w-md mx-auto space-y-3">
               <div className="relative">
                 <input
                   ref={inputRef}
                   type="text"
-                  placeholder="Gõ Romaji (ví dụ: watashi)..."
+                  placeholder="Gõ Romaji (ví dụ: watashi)"
                   value={userInput}
                   onChange={handleInputChange}
                   disabled={feedback === 'correct'}
-                  className={`w-full px-5 py-3.5 rounded-2xl border text-center font-jp font-bold text-xl sm:text-2xl focus:outline-none focus:ring-4 transition-all ${
+                  className={`w-full px-5 py-4 rounded-2xl border-2 text-center font-jp font-semibold text-2xl sm:text-3xl tracking-wider shadow-inner focus:outline-none transition-all placeholder:font-sans placeholder:text-sm placeholder:font-medium placeholder:tracking-normal placeholder:text-slate-400 ${
                     feedback === 'correct'
-                      ? 'border-emerald-500 bg-emerald-50/70 text-emerald-800 ring-emerald-200'
+                      ? 'border-emerald-500 bg-emerald-50/70 text-emerald-800'
                       : feedback === 'wrong'
-                      ? 'border-rose-500 bg-rose-50/70 text-rose-800 ring-rose-200'
-                      : 'border-pink-200 bg-pink-50/20 text-slate-900 focus:ring-pink-500/20 focus:border-pink-500'
+                      ? 'border-rose-500 bg-rose-50/70 text-rose-800'
+                      : 'border-pink-200/90 bg-white text-slate-900 focus:border-rose-500 focus:ring-4 focus:ring-rose-100/70'
                   }`}
                 />
               </div>
 
-              {/* Wrong Answer Alert */}
               {feedback === 'wrong' && (
-                <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold animate-in fade-in flex items-center justify-between">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between">
                   <div className="flex items-center gap-2">
-                    <span>Chưa chính xác! Đáp án đúng là: </span>
+                    <span>Đáp án đúng:</span>
                     <FuriganaWord
                       kanji={currentWord.kanji}
                       kana={currentWord.clean_kana || currentWord.kana}
@@ -508,22 +450,21 @@ export default function PracticePage() {
                   <button
                     type="button"
                     onClick={() => speakJapanese(currentWord.clean_kana || currentWord.kana)}
-                    className="p-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 transition-colors cursor-pointer"
+                    className="p-1.5 bg-white border border-rose-200 text-rose-700 hover:bg-rose-100 cursor-pointer"
                     title="Nghe cách đọc đúng"
                   >
-                    <Volume2 size={15} />
+                    <Volume2 size={14} />
                   </button>
                 </div>
               )}
 
-              {/* Buttons */}
-              <div className="flex gap-2.5">
+              <div className="flex gap-2">
                 <button
                   type="submit"
                   disabled={!userInput.trim() || feedback === 'correct'}
-                  className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 hover:from-pink-500 hover:to-rose-600 text-white font-black text-sm shadow-lotus hover:shadow-lotus-lg transition-all active:scale-95 disabled:opacity-40 cursor-pointer"
+                  className="flex-1 min-h-[46px] rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-105 text-white font-extrabold text-sm shadow-lotus transition-all active:scale-[0.99] disabled:opacity-40 cursor-pointer"
                 >
-                  Kiểm tra [Enter]
+                  Kiểm tra (Enter)
                 </button>
 
                 {feedback === 'wrong' && (
@@ -634,25 +575,32 @@ export default function PracticePage() {
                     </span>
 
                     <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <FuriganaWord
-                          kanji={item.kanji}
-                          kana={item.clean_kana || item.kana}
-                          showRomaji={false} forceFurigana={true}
-                          size="xl"
-                        />
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-sm font-extrabold text-slate-900">
+                          {item.clean_vietnamese || item.vietnamese}
+                        </span>
+                        {!isDone && item.kanji && item.kanji !== '-' && item.kanji !== '–' && /[\u4E00-\u9FAF]/.test(item.kanji) && (
+                          <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-jp text-xs font-bold border border-slate-200/80">
+                            {item.kanji}
+                          </span>
+                        )}
+                        {isDone && (
+                          <FuriganaWord
+                            kanji={item.kanji}
+                            kana={item.clean_kana || item.kana}
+                            showRomaji={false}
+                            forceFurigana={true}
+                            size="base"
+                          />
+                        )}
                         <button
                           type="button"
-                          onClick={() => speakJapanese(item.kanji || item.clean_kana || item.kana)}
-                          className="p-1 rounded-lg text-pink-600 hover:bg-pink-50 transition-colors"
-                          title="Nghe phát âm"
+                          onClick={function () { speakJapanese(item.kanji || item.clean_kana || item.kana); }}
+                          className="p-1 rounded-lg text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          title="Nghe gợi ý phát âm"
                         >
-                          <Volume2 size={16} />
+                          <Volume2 size={15} />
                         </button>
-                      </div>
-
-                      <div className="text-xs font-bold text-slate-800 truncate">
-                        {item.clean_vietnamese || item.vietnamese}
                       </div>
 
 
@@ -668,10 +616,10 @@ export default function PracticePage() {
                         value={val}
                         disabled={isDone}
                         onChange={(e) => handleSheetInputChange(item, e.target.value)}
-                        className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-jp font-bold transition-all focus:outline-none ${
+                        className={`w-full px-4 py-2.5 rounded-xl border-2 text-base font-jp font-semibold tracking-wide transition-all focus:outline-none placeholder:font-sans placeholder:text-xs placeholder:font-medium ${
                           isDone
-                            ? 'bg-emerald-100/60 border-emerald-400 text-emerald-900 font-black'
-                            : 'bg-pink-50/20 border-pink-200 text-slate-900 focus:border-pink-500 focus:ring-2 focus:ring-pink-200'
+                            ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                            : 'bg-white border-slate-200 text-slate-900 focus:border-rose-400 focus:ring-2 focus:ring-rose-100'
                         }`}
                       />
                       {isDone && (

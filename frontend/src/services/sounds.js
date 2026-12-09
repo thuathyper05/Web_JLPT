@@ -1,9 +1,10 @@
 // Web Audio API Sound Effects Engine (Pure JavaScript, Zero External Assets)
 
 let audioCtx = null;
+let mutedState = false;
 
-const getAudioContext = () => {
-  if (typeof window === 'undefined') return null;
+function getAudioContext() {
+  if (typeof window === 'undefined' || mutedState) return null;
   if (!audioCtx) {
     const AudioContextClass = window.AudioContext || window.webkitAudioContext;
     if (AudioContextClass) {
@@ -11,12 +12,14 @@ const getAudioContext = () => {
     }
   }
   if (audioCtx && audioCtx.state === 'suspended') {
-    audioCtx.resume().catch(() => {});
+    audioCtx.resume().catch(function () {});
   }
   return audioCtx;
-};
+}
 
 export const sounds = {
+  isMuted: function () { return mutedState; },
+  setMuted: function (val) { mutedState = Boolean(val); },
   playFlip: () => {
     try {
       const ctx = getAudioContext();

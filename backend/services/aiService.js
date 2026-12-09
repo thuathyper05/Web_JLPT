@@ -32,8 +32,8 @@ function initializeKeysPool() {
   return uniqueKeys.map(function (key, idx) {
     // Determine best model based on key type
     const isStandardCloudKey = key.startsWith('AIzaSy');
-    const primaryModel = 'gemini-3-flash-preview';
-    const fallbackModel = 'gemini-3.8-flash';
+    const primaryModel = 'gemini-2.5-flash';
+    const fallbackModel = 'gemini-3-flash-preview';
 
     return {
       id: idx + 1,
@@ -60,6 +60,16 @@ function getNextAvailableKey() {
   if (keyEntries.length === 0) return null;
 
   const now = Date.now();
+  // Ưu tiên tuyệt đối các key đang hoạt động tốt (successes > 0 và không cooldown)
+  for (let i = 0; i < keyEntries.length; i++) {
+    const idx = (currentPointer + i) % keyEntries.length;
+    const entry = keyEntries[idx];
+    if (entry.cooldownUntil <= now && entry.successes > 0) {
+      currentPointer = (idx + 1) % keyEntries.length;
+      return entry;
+    }
+  }
+
   for (let i = 0; i < keyEntries.length; i++) {
     const candidateIndex = (currentPointer + i) % keyEntries.length;
     const entry = keyEntries[candidateIndex];
@@ -69,7 +79,6 @@ function getNextAvailableKey() {
     }
   }
 
-  // If all keys are in cooldown, select the one that expires soonest
   let bestEntry = keyEntries[0];
   let earliest = keyEntries[0].cooldownUntil;
   for (let i = 1; i < keyEntries.length; i++) {
@@ -124,16 +133,20 @@ function sanitizeAiText(raw) {
  */
 function executeGeminiRequest(apiKey, promptText, modelName) {
   return new Promise(function (resolve, reject) {
+    const genCfg = {
+      temperature: 0.5,
+      maxOutputTokens: 1400
+    };
+    if (modelName && modelName.indexOf('2.5-flash') !== -1) {
+      genCfg.thinkingConfig = { thinkingBudget: 0 };
+    }
     const postData = JSON.stringify({
       contents: [
         {
           parts: [{ text: promptText }]
         }
       ],
-      generationConfig: {
-        temperature: 0.5,
-        maxOutputTokens: 1024
-      }
+      generationConfig: genCfg
     });
 
     const options = {
@@ -145,7 +158,7 @@ function executeGeminiRequest(apiKey, promptText, modelName) {
         'Content-Type': 'application/json',
         'Content-Length': Buffer.byteLength(postData)
       },
-      timeout: 8000
+      timeout: 12000
     };
 
     const req = https.request(options, function (res) {
@@ -155,7 +168,8 @@ function executeGeminiRequest(apiKey, promptText, modelName) {
         try {
           const parsed = JSON.parse(body);
           if (res.statusCode >= 200 && res.statusCode < 300) {
-            const text = parsed && parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts && parsed.candidates[0].content.parts[0] && parsed.candidates[0].content.parts[0].text;
+            const parts = parsed && parsed.candidates && parsed.candidates[0] && parsed.candidates[0].content && parsed.candidates[0].content.parts;
+            const text = Array.isArray(parts) ? parts.filter(function (pt) { return pt && !pt.thought && typeof pt.text === "string"; }).map(function (pt) { return pt.text; }).join("") : "";
             if (text) {
               return resolve({ text: sanitizeAiText(text), modelUsed: modelName });
             }
@@ -192,28 +206,39 @@ async function callGemini(promptText) {
     throw new Error('Chưa cấu hình GEMINI_API_KEY trong file .env');
   }
 
-  const maxAttempts = Math.min(keyEntries.length, 5);
+  const maxAttempts = Math.min(keyEntries.length, 15);
   let lastError = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     const entry = getNextAvailableKey();
     if (!entry) break;
 
-    // Use primary model for attempt 0 or fallback on retry
-    const modelToUse = entry.primaryModel;
+    const modelsToTry = [entry.primaryModel, entry.fallbackModel];
+    for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
+      const modelToUse = modelsToTry[mIdx];
+      try {
+        const result = await executeGeminiRequest(entry.key, promptText, modelToUse);
+        entry.successes += 1;
+        return Object.assign({}, result, { keyIndex: entry.id });
+      } catch (err) {
+        entry.failures += 1;
+        lastError = err;
 
-    try {
-      const result = await executeGeminiRequest(entry.key, promptText, modelToUse);
-      entry.successes += 1;
-      return Object.assign({}, result, { keyIndex: entry.id });
-    } catch (err) {
-      entry.failures += 1;
-      lastError = err;
-
-      if (err.isQuota || err.statusCode === 429 || err.statusCode === 403) {
-        entry.cooldownUntil = Date.now() + 30000;
-      } else if (err.isHighDemand || err.statusCode === 503) {
-        entry.cooldownUntil = Date.now() + 15000;
+        if (err.statusCode === 404) {
+          if (mIdx === modelsToTry.length - 1) {
+            entry.cooldownUntil = Date.now() + 300000;
+          }
+          continue;
+        }
+        if (err.isQuota || err.statusCode === 429 || err.statusCode === 403) {
+          entry.cooldownUntil = Date.now() + 60000;
+          break;
+        }
+        if (err.isHighDemand || err.statusCode === 503) {
+          entry.cooldownUntil = Date.now() + 20000;
+          break;
+        }
+        break;
       }
     }
   }
@@ -606,11 +631,12 @@ function parseVocabAnalysis(text, context) {
     clean_vietnamese: vietnamese,
     vietnamese: vietnamese,
     level: (typeof context === 'object' && context && context.level) || 'N5',
-    nuance: nuance || text.slice(0, 240),
-    mnemonic: mnemonic || 'Ghi nhớ bằng cách đặt từ trong ngữ cảnh giao tiếp cụ thể và liên tưởng hình ảnh trực quan.',
-    common_traps: commonTraps || 'Chú ý phát âm trường âm và trọng âm ngữ điệu tiếng Nhật chuẩn Tokyo.',
-    golden_rule: 'Học tiếng Nhật hiệu quả nhất là kết hợp lặp lại ngắt quãng (SRS) và luyện phát âm thành tiếng!',
-    example: jp ? { jp: jp, vi: vi, romaji: romaji, tip: 'Luyện nghe phát âm chuẩn Tokyo' } : null
+    explanation: text,
+    nuance: nuance || text,
+    mnemonic: mnemonic || null,
+    common_traps: commonTraps || null,
+    golden_rule: null,
+    example: jp ? { jp: jp, vi: vi, romaji: romaji } : null
   };
 }
 
@@ -744,22 +770,27 @@ Yêu cầu phân tích:
 3. Lời khuyên của Sensei về ngữ cảnh sử dụng và lưu ý.`;
   } else if (action === 'free_question') {
     const wordTitle = (context && (context.word_title || context.word)) || '';
-    const q = (context && context.question) || prompt;
+    const q = (context && (context.question || context.message)) || prompt || 'Hãy tư vấn cách học tiếng Nhật hiệu quả cho tôi.';
+    const extraStats = (context && context.stats)
+      ? ('Dữ liệu học tập hiện tại: đã học ' + (context.stats.studied || 0) + ' từ, thành thạo ' + (context.stats.mastered || 0) + ' từ, cần ôn ' + (context.stats.needsReview || 0) + ' từ.')
+      : '';
     userPrompt = `${baseInstruction}
-Học viên đang học về 「${wordTitle}」 và đặt câu hỏi:
-Câu hỏi của học viên: "${q}"
+${wordTitle ? 'Chủ đề đang xem: 「' + wordTitle + '」' : ''}
+${extraStats}
+Câu hỏi cụ thể của học viên: "${q}"
 
-Nhiệm vụ: Trả lời ngắn gọn, súc tích, đi thẳng vào trọng tâm, nêu rõ ngữ cảnh giao tiếp và ví dụ minh họa nếu cần (trình bày ví dụ: Câu tiếng Nhật, Cách đọc, Dịch nghĩa).`;
+Nhiệm vụ: Phân tích trực tiếp, sâu sắc và đúng trọng tâm câu hỏi trên (không trả lời chung chung khuôn mẫu). Nếu có từ vựng hoặc ngữ pháp cụ thể, hãy phân tích sắc thái, cách dùng thực tế và ví dụ minh họa rõ ràng.`;
   } else if (action === 'explain_vocab') {
     const word = (context && (context.kanji || context.word || context.clean_kana)) || prompt;
     const kana = (context && (context.clean_kana || context.kana)) || '';
     const meaning = (context && (context.clean_vietnamese || context.vietnamese || context.meaning)) || '';
 
     userPrompt = `${baseInstruction}
-Nhiệm vụ: Phân tích từ vựng 「${word}」 (Đọc là: ${kana}, nghĩa: ${meaning}):
-1. Ý nghĩa cốt lõi và sắc thái giao tiếp chuẩn Nhật (1 câu).
-2. Mẹo ghi nhớ siêu tốc (tượng hình hoặc liên tưởng âm).
-3. 1 câu ví dụ thực tế (trình bày xuống dòng đúng 3 dòng: Câu tiếng Nhật, Cách đọc, Dịch nghĩa).`;
+Nhiệm vụ: Phân tích chuyên sâu từ vựng tiếng Nhật 「${word}」 (Đọc là: ${kana}, nghĩa: ${meaning}):
+1. Ý nghĩa cốt lõi và sắc thái sử dụng thực tế trong đời sống/công việc tại Nhật (khác gì với các từ gần nghĩa nếu có).
+2. Mẹo ghi nhớ cụ thể riêng cho từ 「${word}」 (tách bộ thủ chữ Hán hoặc liên tưởng âm thanh đặc trưng, tuyệt đối không viết câu chung chung).
+3. Bẫy nhầm lẫn hoặc lưu ý ngữ pháp khi dùng từ 「${word}」 trong đề JLPT.
+4. 1 câu ví dụ tự nhiên đúng ngữ cảnh (trình bày xuống dòng đúng 3 dòng: Câu tiếng Nhật, Cách đọc, Dịch nghĩa).`;
   } else if (action === 'explain_kanji') {
     const kanji = (context && context.kanji) || prompt;
     const hanViet = (context && context.han_viet) || '';

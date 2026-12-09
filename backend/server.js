@@ -12,13 +12,77 @@ const { generateAiResponse } = require('./services/aiService');
 const { logActivity, registerAdminRoutes } = require('./services/adminService');
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 5050;
 const JWT_SECRET = process.env.JWT_SECRET || 'hyper_nihongohub_secret_2026';
 const SERVER_START_TIME = Date.now();
 
-// Middleware
+// Security Headers & Middleware
+app.use(function (req, res, next) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-DNS-Prefetch-Control', 'off');
+  res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'");
+  }
+  next();
+});
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
+
+// Bộ giới hạn tần suất (Rate Limiter) chống brute-force đăng nhập, spam OTP và spam AI
+const rateBuckets = new Map();
+function createRateLimiter(bucketName, maxHits, windowMs) {
+  return function (req, res, next) {
+    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local').toString().split(',')[0].trim();
+    const key = bucketName + ':' + ip;
+    const now = Date.now();
+    let entry = rateBuckets.get(key);
+    if (!entry || entry.resetAt <= now) {
+      entry = { count: 0, resetAt: now + windowMs };
+    }
+    entry.count += 1;
+    rateBuckets.set(key, entry);
+    if (rateBuckets.size > 5000) {
+      for (const [k, v] of rateBuckets.entries()) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    if (entry.count > maxHits) {
+      const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retrySec));
+      return res.status(429).json({
+        success: false,
+        message: 'Bạn thao tác quá nhanh. Vui lòng thử lại sau ' + retrySec + ' giây.'
+      });
+    }
+    next();
+  };
+}
+
+const authRateLimit = createRateLimiter('auth', 20, 15 * 60 * 1000);
+const aiRateLimit = createRateLimiter('ai', 40, 5 * 60 * 1000);
+const writeRateLimit = createRateLimiter('write', 20, 10 * 60 * 1000);
+
+app.use('/api/auth/login', authRateLimit);
+app.use('/api/auth/register', authRateLimit);
+app.use('/api/auth/send-otp', authRateLimit);
+app.use('/api/auth/reset-password-otp', authRateLimit);
+app.use('/api/ai/query', aiRateLimit);
+app.use('/api/forum/reviews', writeRateLimit);
+app.use('/api/support/feedback', writeRateLimit);
+
+// Helper lọc thẻ HTML chống XSS cho dữ liệu người dùng nhập
+function stripHtmlTags(str) {
+  return String(str || '')
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/on\w+\s*=/gi, '')
+    .trim();
+}
 
 // In-Memory User and Progress Storage (Works out of the box when PostgreSQL is offline)
 const inMemoryUsers = [
@@ -56,7 +120,7 @@ function authenticateToken(req, res, next) {
   const token = authHeader && authHeader.split(' ')[1];
   if (!token) return next();
 
-  jwt.verify(token, JWT_SECRET, (err, user) => {
+  jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
     if (!err) req.user = user;
     next();
   });
@@ -86,12 +150,20 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Vui lòng điền đầy đủ thông tin.' });
   }
 
+  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    return res.status(400).json({ success: false, message: 'Địa chỉ email không hợp lệ.' });
+  }
+
+  if (typeof password !== 'string' || password.length < 6) {
+    return res.status(400).json({ success: false, message: 'Mật khẩu phải có tối thiểu 6 ký tự.' });
+  }
+
   if (confirmPassword && password !== confirmPassword) {
     return res.status(400).json({ success: false, message: 'Mật khẩu xác nhận không trùng khớp.' });
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const cleanUsername = username.trim();
+  const cleanUsername = stripHtmlTags(username).slice(0, 60) || cleanEmail.split('@')[0];
   const passwordHash = bcrypt.hashSync(password, 10);
 
   if (db.pool && db.isDbConnected()) {
@@ -276,30 +348,41 @@ app.post('/api/auth/social-login', async (req, res) => {
   let verifiedName = name;
   let verifiedAvatar = avatar;
 
-  // Real production token verification
+  // Real production token verification (BẮT BUỘC xác thực token thật, chặn tuyệt đối giả mạo)
+  let tokenVerified = false;
   if (safeProvider === 'google') {
     if (credential) {
       const verifiedGoogle = await verifyGoogleCredential(credential);
-      if (verifiedGoogle) {
+      if (verifiedGoogle && verifiedGoogle.email) {
         verifiedEmail = verifiedGoogle.email;
         verifiedName = verifiedGoogle.name;
         verifiedAvatar = verifiedGoogle.avatar;
+        tokenVerified = true;
       }
     } else if (accessToken) {
       const verifiedGoogle = await verifyGoogleAccessToken(accessToken);
-      if (verifiedGoogle) {
+      if (verifiedGoogle && verifiedGoogle.email) {
         verifiedEmail = verifiedGoogle.email;
         verifiedName = verifiedGoogle.name;
         verifiedAvatar = verifiedGoogle.avatar;
+        tokenVerified = true;
       }
     }
   } else if (accessToken && safeProvider === 'facebook') {
     const verifiedFb = await verifyFacebookAccessToken(accessToken);
-    if (verifiedFb) {
+    if (verifiedFb && verifiedFb.email) {
       verifiedEmail = verifiedFb.email;
       verifiedName = verifiedFb.name;
       verifiedAvatar = verifiedFb.avatar;
+      tokenVerified = true;
     }
+  }
+
+  if (!tokenVerified) {
+    return res.status(401).json({
+      success: false,
+      message: 'Token xác thực ' + (provider || 'OAuth') + ' không hợp lệ hoặc đã hết hạn.'
+    });
   }
 
   const cleanEmail = (verifiedEmail || `${safeProvider}_user@hyperjapan.vn`).trim().toLowerCase();
@@ -524,6 +607,10 @@ app.post('/api/auth/reset-password-otp', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Vui lòng điền đầy đủ mã OTP và mật khẩu mới.' });
   }
 
+  if (typeof newPassword !== 'string' || newPassword.length < 6) {
+    return res.status(400).json({ success: false, message: 'Mật khẩu mới phải có tối thiểu 6 ký tự.' });
+  }
+
   if (confirmPassword && newPassword !== confirmPassword) {
     return res.status(400).json({ success: false, message: 'Mật khẩu xác nhận không trùng khớp.' });
   }
@@ -553,12 +640,13 @@ app.post('/api/auth/reset-password-otp', async (req, res) => {
       });
     } catch (err) {
       console.error('Reset password db error:', err);
+      return res.status(500).json({ success: false, message: 'Lỗi xác thực mã OTP. Vui lòng thử lại.' });
     }
   }
 
-  return res.json({
-    success: true,
-    message: 'Cấp mật khẩu mới thành công! Vui lòng đăng nhập với mật khẩu mới.'
+  return res.status(400).json({
+    success: false,
+    message: 'Mã OTP không chính xác hoặc đã hết hiệu lực.'
   });
 });
 
@@ -775,8 +863,20 @@ app.get('/api/dictionary/search', async (req, res) => {
   }
 
   const cleanQ = query.toLowerCase();
+  const stripVN = function (str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'd')
+      .toLowerCase();
+  };
+  const noAccentQ = stripVN(cleanQ);
   const likePattern = `%${cleanQ}%`;
+  const noAccentLike = `%${noAccentQ}%`;
   const startPattern = `${cleanQ}%`;
+  const VN_FROM = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+  const VN_TO = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
 
   if (db.pool && db.isDbConnected()) {
     try {
@@ -784,11 +884,11 @@ app.get('/api/dictionary/search', async (req, res) => {
       let kanjiRows = [];
       let grammarRows = [];
 
-      // 1. Vocabularies Search across N5-N1
+      // 1. Vocabularies Search across N5-N1 (có dấu & không dấu)
       if (type === 'all' || type === 'vocab') {
         let vSql = `
           SELECT *,
-            CASE 
+            CASE
               WHEN LOWER(kanji) = $1 OR LOWER(clean_kana) = $1 OR LOWER(kana) = $1 OR LOWER(romaji) = $1 THEN 1
               WHEN LOWER(kanji) LIKE $2 OR LOWER(clean_kana) LIKE $2 OR LOWER(kana) LIKE $2 OR LOWER(romaji) LIKE $2 THEN 2
               WHEN LOWER(vietnamese) LIKE $2 OR LOWER(clean_vietnamese) LIKE $2 THEN 3
@@ -801,37 +901,41 @@ app.get('/api/dictionary/search', async (req, res) => {
             LOWER(clean_kana) LIKE $3 OR
             LOWER(vietnamese) LIKE $3 OR
             LOWER(clean_vietnamese) LIKE $3 OR
-            LOWER(romaji) LIKE $3
+            LOWER(romaji) LIKE $3 OR
+            TRANSLATE(LOWER(COALESCE(vietnamese, '')), '${VN_FROM}', '${VN_TO}') LIKE $4 OR
+            TRANSLATE(LOWER(COALESCE(clean_vietnamese, '')), '${VN_FROM}', '${VN_TO}') LIKE $4
           )
         `;
-        const vParams = [cleanQ, startPattern, likePattern];
+        const vParams = [cleanQ, startPattern, likePattern, noAccentLike];
         if (level !== 'ALL') {
           vParams.push(level);
-          vSql += ` AND level = ${vParams.length}`;
+          vSql += ` AND level = $${vParams.length}`;
         }
         vSql += ` ORDER BY relevance ASC, level ASC, lesson_number ASC, order_num ASC LIMIT ${limit}`;
         const vRes = await db.pool.query(vSql, vParams);
         vocabRows = vRes.rows;
       }
 
-      // 2. Kanji Search across N5-N1
+      // 2. Kanji Search across N5-N1 (Kanji, On, Kun, Hán Việt có dấu & không dấu, Nghĩa)
       if (type === 'all' || type === 'kanji') {
         let kSql = `
           SELECT * FROM kanji
           WHERE (
             kanji LIKE $1 OR
-            LOWER(onyomi) LIKE $1 OR
-            LOWER(kunyomi) LIKE $1 OR
-            LOWER(han_viet) LIKE $1 OR
-            LOWER(meaning) LIKE $1
+            LOWER(COALESCE(onyomi, '')) LIKE $1 OR
+            LOWER(COALESCE(kunyomi, '')) LIKE $1 OR
+            LOWER(COALESCE(han_viet, '')) LIKE $1 OR
+            LOWER(COALESCE(meaning, '')) LIKE $1 OR
+            TRANSLATE(LOWER(COALESCE(han_viet, '')), '${VN_FROM}', '${VN_TO}') LIKE $2 OR
+            TRANSLATE(LOWER(COALESCE(meaning, '')), '${VN_FROM}', '${VN_TO}') LIKE $2
           )
         `;
-        const kParams = [likePattern];
+        const kParams = [likePattern, noAccentLike];
         if (level !== 'ALL') {
           kParams.push(level);
-          kSql += ` AND level = ${kParams.length}`;
+          kSql += ` AND level = $${kParams.length}`;
         }
-        kSql += ` LIMIT 20`;
+        kSql += ` LIMIT 25`;
         const kRes = await db.pool.query(kSql, kParams);
         kanjiRows = kRes.rows;
       }
@@ -841,15 +945,17 @@ app.get('/api/dictionary/search', async (req, res) => {
         let gSql = `
           SELECT * FROM grammar_points
           WHERE (
-            LOWER(title) LIKE $1 OR
-            LOWER(structure) LIKE $1 OR
-            LOWER(meaning) LIKE $1
+            LOWER(COALESCE(title, '')) LIKE $1 OR
+            LOWER(COALESCE(structure, '')) LIKE $1 OR
+            LOWER(COALESCE(meaning, '')) LIKE $1 OR
+            TRANSLATE(LOWER(COALESCE(title, '')), '${VN_FROM}', '${VN_TO}') LIKE $2 OR
+            TRANSLATE(LOWER(COALESCE(meaning, '')), '${VN_FROM}', '${VN_TO}') LIKE $2
           )
         `;
-        const gParams = [likePattern];
+        const gParams = [likePattern, noAccentLike];
         if (level !== 'ALL') {
           gParams.push(level);
-          gSql += ` AND level = ${gParams.length}`;
+          gSql += ` AND level = $${gParams.length}`;
         }
         gSql += ` LIMIT 20`;
         const gRes = await db.pool.query(gSql, gParams);
@@ -1113,77 +1219,102 @@ app.get('/api/quiz/generate', async (req, res) => {
   }
 
   if (pool.length === 0) {
-    pool = (db.data.lessons || []).filter(v => v.level === upperLevel);
+    pool = (db.data.lessons || []).filter(v => (v.level || 'N5').toUpperCase() === upperLevel);
     if (lesson !== 'all') {
       const lNum = parseInt(lesson);
-      pool = pool.filter(v => v.lesson_number === lNum);
+      pool = pool.filter(v => Number(v.lesson_number) === lNum);
     }
   }
 
+  const fullLevelPool = (db.data.lessons || []).filter(v => (v.level || 'N5').toUpperCase() === upperLevel);
   if (pool.length < 4) {
-    pool = (db.data.lessons || []).filter(v => v.level === upperLevel);
-    if (pool.length < 4) {
-      pool = db.data.lessons || [];
+    pool = fullLevelPool.length >= 4 ? fullLevelPool : (db.data.lessons || []);
+  }
+
+  const getSafeJpText = (w) => {
+    if (!w) return '';
+    if (w.kanji && w.kanji !== '-' && w.kanji !== '–' && /[\u4E00-\u9FAF\u3040-\u309F\u30A0-\u30FF]/.test(w.kanji)) {
+      return w.kanji.trim();
+    }
+    return (w.clean_kana || w.kana || '').trim();
+  };
+
+  const getSafeViText = (w) => {
+    if (!w) return '';
+    return (w.clean_vietnamese || w.vietnamese || w.meaning || '').trim();
+  };
+
+  const hasRealKanji = (w) => Boolean(w && w.kanji && w.kanji !== '-' && w.kanji !== '–' && /[\u4E00-\u9FAF]/.test(w.kanji) && (w.clean_kana || w.kana));
+
+  // Lọc sạch dữ liệu rỗng; nếu chế độ Kanji thì chỉ lấy từ thực sự có chữ Hán
+  let validPool = pool.filter(w => getSafeJpText(w) && getSafeViText(w));
+  if (mode === 'kanji_to_reading') {
+    const kanjiOnly = validPool.filter(hasRealKanji);
+    if (kanjiOnly.length >= Math.min(numQuestions, 4)) {
+      validPool = kanjiOnly;
+    } else {
+      const levelKanji = fullLevelPool.filter(hasRealKanji);
+      validPool = levelKanji.length >= 4 ? levelKanji : validPool;
     }
   }
 
-  // Shuffle pool
-  const shuffled = [...pool].sort(() => Math.random() - 0.5);
+  // Loại bỏ từ trùng lặp mặt chữ
+  const dedupMap = new Map();
+  for (const w of validPool) {
+    const key = getSafeJpText(w) + '|' + getSafeViText(w);
+    if (!dedupMap.has(key)) dedupMap.set(key, w);
+  }
+  const cleanPool = Array.from(dedupMap.values());
+  const distractorPool = fullLevelPool.length >= 10 ? fullLevelPool : cleanPool;
+
+  // Shuffle clean pool
+  const shuffled = [...cleanPool].sort(() => Math.random() - 0.5);
   const selected = shuffled.slice(0, numQuestions);
 
   const questions = selected.map((item, idx) => {
-    // Pick question mode
     let qMode = mode;
     if (mode === 'mixed') {
       const modes = ['jp_to_vi', 'vi_to_jp'];
-      if (item.kanji && /[\u4E00-\u9FAF]/.test(item.kanji)) {
+      if (hasRealKanji(item)) {
         modes.push('kanji_to_reading');
       }
       qMode = modes[Math.floor(Math.random() * modes.length)];
+    } else if (mode === 'kanji_to_reading' && !hasRealKanji(item)) {
+      qMode = 'jp_to_vi';
     }
 
-    // Generate distractors
-    const otherWords = pool.filter(w => w.id !== item.id).sort(() => Math.random() - 0.5);
-    
+    // Ưu tiên chọn đáp án nhiễu cùng độ dài / cùng cấp độ để đề hay và có tính phân loại cao
+    const otherWords = distractorPool
+      .filter(w => w.id !== item.id && getSafeJpText(w) !== getSafeJpText(item) && getSafeViText(w) !== getSafeViText(item))
+      .sort(() => Math.random() - 0.5);
+
     let prompt = '';
     let questionText = '';
     let correctAnswer = '';
     let distractors = [];
 
-    const getSafeJpText = (w) => {
-      if (!w) return '';
-      if (w.kanji && /[\u4E00-\u9FAF\u3040-\u309F\u30A0-\u30FF]/.test(w.kanji)) {
-        return w.kanji.trim();
-      }
-      return w.clean_kana || w.kana || '';
-    };
-
-    const getSafeViText = (w) => {
-      if (!w) return '';
-      return w.clean_vietnamese || w.vietnamese || '';
-    };
-
     if (qMode === 'jp_to_vi') {
-      prompt = 'Chọn ý nghĩa tiếng Việt chính xác:';
+      prompt = 'Chọn nghĩa tiếng Việt đúng của từ sau:';
       questionText = getSafeJpText(item);
       correctAnswer = getSafeViText(item);
       distractors = otherWords.map(w => getSafeViText(w)).filter(t => t && t !== correctAnswer);
     } else if (qMode === 'vi_to_jp') {
-      prompt = 'Chọn từ vựng tiếng Nhật tương ứng:';
+      prompt = 'Chọn từ tiếng Nhật đúng với nghĩa sau:';
       questionText = getSafeViText(item);
       correctAnswer = getSafeJpText(item);
       distractors = otherWords.map(w => getSafeJpText(w)).filter(t => t && t !== correctAnswer);
     } else {
-      prompt = 'Chọn cách đọc Hiragana đúng của chữ Hán:';
-      questionText = item.kanji;
-      correctAnswer = item.clean_kana || item.kana;
-      distractors = otherWords.map(w => w.clean_kana || w.kana).filter(t => t && t !== correctAnswer);
+      prompt = 'Chọn cách đọc đúng của chữ Hán sau:';
+      questionText = item.kanji.trim();
+      correctAnswer = (item.clean_kana || item.kana || '').trim();
+      distractors = otherWords
+        .map(w => (w.clean_kana || w.kana || '').trim())
+        .filter(t => t && t !== correctAnswer);
     }
 
     const uniqueDistractors = [...new Set(distractors)].slice(0, 3);
     const options = [correctAnswer, ...uniqueDistractors].sort(() => Math.random() - 0.5);
 
-    // Build rich details for each option so Japanese Kanji can display Furigana on top
     const wordMap = new Map();
     wordMap.set(correctAnswer, {
       text: correctAnswer,
@@ -1193,7 +1324,7 @@ app.get('/api/quiz/generate', async (req, res) => {
     });
     for (const w of otherWords) {
       const text = qMode === 'jp_to_vi' ? getSafeViText(w) : (qMode === 'vi_to_jp' ? getSafeJpText(w) : (w.clean_kana || w.kana));
-      if (!wordMap.has(text)) {
+      if (text && !wordMap.has(text)) {
         wordMap.set(text, {
           text,
           kanji: w.kanji || '',
@@ -1204,6 +1335,8 @@ app.get('/api/quiz/generate', async (req, res) => {
     }
     const options_data = options.map(opt => wordMap.get(opt) || { text: opt, kanji: opt, kana: '', romaji: '' });
 
+    const jpDisplay = getSafeJpText(item);
+    const kanaDisplay = (item.clean_kana || item.kana || '').trim();
     return {
       id: idx + 1,
       lesson_number: item.lesson_number,
@@ -1214,11 +1347,11 @@ app.get('/api/quiz/generate', async (req, res) => {
       options,
       options_data,
       kanji: item.kanji || '',
-      kana: item.clean_kana || item.kana || '',
+      kana: kanaDisplay,
       romaji: item.romaji || '',
       level: upperLevel,
-      audio_text: item.clean_kana || item.kana || (item.kanji !== '-' ? item.kanji : ''),
-      explanation: `Từ 「${getSafeJpText(item)}」 có nghĩa là "${getSafeViText(item)}". ${item.usage_note ? `Lưu ý: ${item.usage_note}` : ''}`
+      audio_text: kanaDisplay || jpDisplay,
+      explanation: `「${jpDisplay}」 (${kanaDisplay}) nghĩa là "${getSafeViText(item)}".${item.usage_note ? ' ' + item.usage_note : ''}`
     };
   });
 
@@ -2206,8 +2339,11 @@ app.post('/api/forum/articles/:id/comments', async (req, res) => {
     return res.status(400).json({ success: false, message: 'Nội dung bình luận không được để trống' });
   }
 
-  const cleanAuthor = author?.trim() || 'Bạn đọc yêu tiếng Nhật';
-  const cleanContent = content.trim();
+  const cleanAuthor = stripHtmlTags(author).slice(0, 80) || 'Bạn đọc yêu tiếng Nhật';
+  const cleanContent = stripHtmlTags(content).slice(0, 1500);
+  if (!cleanContent) {
+    return res.status(400).json({ success: false, message: 'Nội dung bình luận không hợp lệ.' });
+  }
   const cleanRating = Math.min(5, Math.max(1, parseInt(rating) || 5));
 
   let savedComment = null;
@@ -2523,32 +2659,52 @@ app.get('/api/version', (req, res) => {
 // Native Studio-Quality Tokyo Japanese & Bilingual Speech Synthesis Proxy
 // Streams official Google TTS audio with native pitch accent, natural pronunciation and zero clipping
 app.get('/api/tts', (req, res) => {
-  const rawText = (req.query.text || '').toString().trim().slice(0, 400);
+  const rawText = (req.query.text || '').toString().trim();
   const lang = (req.query.lang || 'ja').toString().trim();
   if (!rawText) return res.status(400).send('Text is required');
 
-  // Pre-clean text to ensure only speakable phonetic characters are passed
+  // Pre-clean text and enforce Google TTS 190-char safety limit per chunk
   const cleanText = rawText
     .replace(/[［\[］\]()（）\/／・·\-\*~_]/g, ' ')
     .replace(/\s+/g, ' ')
-    .trim();
+    .trim()
+    .slice(0, 190);
 
   if (!cleanText) return res.status(400).send('Empty speakable text');
 
   const encoded = encodeURIComponent(cleanText);
-  const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${lang}&client=tw-ob&q=${encoded}`;
+  const googleTtsUrl = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${encodeURIComponent(lang)}&client=tw-ob&q=${encoded}`;
 
-  https.get(googleTtsUrl, (ttsRes) => {
-    if (ttsRes.statusCode === 200) {
-      res.setHeader('Content-Type', 'audio/mpeg');
-      res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
-      ttsRes.pipe(res);
-    } else {
-      res.status(ttsRes.statusCode).send('TTS upstream error');
+  const ttsReq = https.get(
+    googleTtsUrl,
+    {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Referer': 'https://translate.google.com/',
+        'Accept': 'audio/mpeg,audio/*;q=0.9,*/*;q=0.8'
+      },
+      timeout: 6500
+    },
+    (ttsRes) => {
+      if (ttsRes.statusCode === 200) {
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+        ttsRes.pipe(res);
+      } else {
+        ttsRes.resume();
+        if (!res.headersSent) res.status(ttsRes.statusCode || 502).send('TTS upstream error');
+      }
     }
-  }).on('error', (err) => {
-    console.error('TTS upstream error:', err);
-    res.status(500).send(err.message);
+  );
+
+  ttsReq.on('timeout', () => {
+    ttsReq.destroy();
+    if (!res.headersSent) res.status(504).send('TTS timeout');
+  });
+
+  ttsReq.on('error', (err) => {
+    console.error('TTS upstream error:', err.message);
+    if (!res.headersSent) res.status(500).send(err.message);
   });
 });
 
