@@ -35,6 +35,8 @@ Mở pull request với mô tả thay đổi và kết quả kiểm tra. Với b
 
 Trên Render Free, đặt `RESEND_API_KEY` và `OTP_FROM_EMAIL` trong biến môi trường của dịch vụ. Dùng địa chỉ người gửi thuộc tên miền đã xác minh trong Resend. Trên máy chủ có hỗ trợ SMTP, có thể cấu hình `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` và địa chỉ người gửi tương ứng. Mẫu cấu hình trong `.env.example` chỉ liệt kê tên biến.
 
+Cũng có thể dùng Gmail qua HTTPS trên Render Free. Bật Gmail API trong Google Cloud, cấp OAuth ngoại tuyến cho hộp thư gửi với phạm vi `https://www.googleapis.com/auth/gmail.send`, rồi nhập `GMAIL_OTP_CLIENT_ID`, `GMAIL_OTP_CLIENT_SECRET`, `GMAIL_OTP_REFRESH_TOKEN` và `OTP_FROM_EMAIL` vào biến môi trường của dịch vụ. `OTP_FROM_EMAIL` phải là địa chỉ của hộp thư đã cấp quyền hoặc bí danh người gửi hợp lệ. Khi chọn Gmail, bỏ cấu hình `RESEND_API_KEY` để tránh ưu tiên kênh Resend.
+
 ## Đăng nhập quản trị
 
 Mở mục Tài khoản trên trang chính và đăng nhập bằng tài khoản quản trị đã cấu hình trên máy chủ. Website sẽ chuyển đến `/admin` sau khi xác thực. Truy cập trực tiếp khi chưa có phiên hợp lệ sẽ nhận HTTP 404. Phiên quản trị hết hạn sau hai giờ.

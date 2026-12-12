@@ -143,6 +143,10 @@ test('isolated deployment smoke test', { timeout: 30000 }, async t => {
     assert.equal((await fetch(base + '/admin', { headers: { Authorization: 'Bearer ' + customer } })).status, 404);
     assert.equal((await fetch(base + '/admin/__access', { headers: { cookie: 'hyper_admin_page=' + admin } })).status, 404);
     assert.equal((await fetch(base + '/admin/__access', { headers: { cookie: adminCookie } })).status, 204);
+    const learnerEntry = await request('/auth/login', { method: 'POST', body: { email: adminEmail, password: adminPassword } });
+    assert.equal(learnerEntry.body.redirectTo, '/admin');
+    const learnerEntryCookie = learnerEntry.headers.get('set-cookie').split(';')[0];
+    assert.equal((await fetch(base + '/admin/__access', { headers: { cookie: learnerEntryCookie } })).status, 204);
     await request('/admin/me', { token: adminCookie.split('=')[1], status: 403 });
     const logout = await request('/admin/logout', { token: admin, method: 'POST', status: 204 });
     assert.match(logout.headers.get('set-cookie'), /hyper_admin_page=;.*Expires=/i);

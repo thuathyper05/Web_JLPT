@@ -5,6 +5,31 @@ const { createServer } = require('node:net');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 const bcrypt = require('bcryptjs');
+const { createPasswordResetMailer } = require('../services/passwordResetEmail');
+
+test('Gmail HTTPS password reset submits a real MIME message with a sender token', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    calls.push({ url, ...options });
+    return Response.json(calls.length === 1 ? { access_token: 'fixture-access-token' } : { id: 'fixture-message' });
+  });
+  const mailer = createPasswordResetMailer({
+    OTP_FROM_EMAIL: 'HYPER JP <sender@example.test>',
+    GMAIL_OTP_CLIENT_ID: 'fixture-client',
+    GMAIL_OTP_CLIENT_SECRET: 'fixture-client-secret',
+    GMAIL_OTP_REFRESH_TOKEN: 'fixture-refresh-token'
+  });
+  await mailer('recipient@example.test', '123456');
+  assert.equal(calls[0].url, 'https://oauth2.googleapis.com/token');
+  assert.equal(calls[0].body.get('grant_type'), 'refresh_token');
+  assert.equal(calls[1].url, 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send');
+  assert.equal(calls[1].headers.Authorization, 'Bearer fixture-access-token');
+  const raw = Buffer.from(JSON.parse(calls[1].body).raw, 'base64url').toString('utf8');
+  assert.match(raw, /From: HYPER JP <sender@example\.test>/);
+  assert.match(raw, /To: recipient@example\.test/);
+  assert.match(raw, /Content-Type: multipart\/alternative/);
+  assert.match(raw, /123456/);
+});
 
 test('registration, verified Google identity and password reset over HTTP', { timeout: 20000 }, async t => {
   const socket = createServer();

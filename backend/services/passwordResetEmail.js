@@ -1,10 +1,50 @@
 const nodemailer = require('nodemailer');
 
+function createGmailDelivery(env) {
+  const clientId = env.GMAIL_OTP_CLIENT_ID?.trim();
+  const clientSecret = env.GMAIL_OTP_CLIENT_SECRET?.trim();
+  const refreshToken = env.GMAIL_OTP_REFRESH_TOKEN?.trim();
+  if (!clientId || !clientSecret || !refreshToken) return null;
+
+  // Compose the MIME message locally. The Gmail HTTPS call performs delivery.
+  const mime = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' });
+  return async message => {
+    const signal = AbortSignal.timeout(8000);
+    const response = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token'
+      }),
+      signal
+    });
+    const token = await response.json();
+    if (!response.ok || typeof token.access_token !== 'string') {
+      throw Object.assign(new Error('Gmail OAuth authorization failed'), { code: 'GMAIL_AUTH_' + response.status });
+    }
+
+    const { message: bytes } = await mime.sendMail(message);
+    const sent = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token.access_token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw: bytes.toString('base64url') }),
+      signal
+    });
+    const result = await sent.json();
+    if (!sent.ok || !result.id) {
+      throw Object.assign(new Error('Gmail rejected the message'), { code: 'GMAIL_SEND_' + sent.status });
+    }
+  };
+}
+
 function createPasswordResetMailer(env = process.env) {
   const apiKey = env.RESEND_API_KEY?.trim();
   const sender = env.OTP_FROM_EMAIL?.trim();
   const user = (env.SMTP_USER || env.EMAIL_USER)?.trim();
   const password = env.SMTP_PASS || env.EMAIL_PASS;
+  const gmail = sender && createGmailDelivery(env);
   let deliver;
 
   if (apiKey && sender) {
@@ -18,6 +58,8 @@ function createPasswordResetMailer(env = process.env) {
       const result = await response.json();
       if (!response.ok || !result.id) throw new Error('Mail API rejected the message');
     };
+  } else if (gmail) {
+    deliver = gmail;
   } else if (user && password) {
     const secure = Number(env.SMTP_PORT || 465) === 465;
     const transport = nodemailer.createTransport({
