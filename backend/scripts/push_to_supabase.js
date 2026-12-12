@@ -40,12 +40,12 @@ if (!connectionString) {
   console.log('====================================================\n');
   console.log('Vui long cung cap chuoi ket noi DATABASE_URL cua Supabase theo 1 trong cac cach sau:');
   console.log('\nCach 1: Truyen truc tiep chuoi ket noi vao lenh:');
-  console.log('  node backend/scripts/push_to_supabase.js "postgresql://postgres.[REF]:[PASS]@aws-0-[REGION].pooler.supabase.com:6543/postgres"');
+  console.log('Configure DATABASE_URL in the local environment.');
   console.log('\nCach 2: Gan bien moi truong trong PowerShell:');
-  console.log('  $env:DATABASE_URL="postgresql://postgres.[REF]:[PASS]@aws-0-[REGION].pooler.supabase.com:6543/postgres"');
+  console.log('Configure DATABASE_URL in the local environment.');
   console.log('  node backend/scripts/push_to_supabase.js');
   console.log('\nCach 3: Dien vao tep backend/.env dong:');
-  console.log('  DATABASE_URL=postgresql://postgres.[REF]:[PASS]@aws-0-[REGION].pooler.supabase.com:6543/postgres');
+  console.log('Configure DATABASE_URL in the local environment.');
   console.log('  node backend/scripts/push_to_supabase.js\n');
   process.exit(1);
 }
