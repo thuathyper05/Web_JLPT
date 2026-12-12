@@ -1,4 +1,32 @@
-# HYPER JAPAN — Nền Tảng Học Tiếng Nhật Thông Minh (Rebuild)
+# HYPER JP
 
-> Trạng thái: Workspace đã được dọn sạch 100% để sẵn sàng khởi tạo kiến trúc mới hoàn toàn.
-> Toàn bộ phiên bản trước đó đã được lưu trữ an toàn tuyệt đối tại Git Tag: `v2.0-checkpoint`.
+Nền tảng học tiếng Nhật và luyện thi JLPT từ N5 đến N1 dành cho người học Việt Nam.
+
+## Tính năng
+
+- Học từ vựng, kanji và ngữ pháp theo cấp độ.
+- Ôn tập với flashcard, bài luyện nghe, câu hỏi trắc nghiệm và đề thi thử JLPT.
+- Theo dõi tiến độ học tập và tra cứu kiến thức với trợ lý AI khi được cấu hình.
+
+## Chạy trên máy cá nhân
+
+Yêu cầu Node.js 22 và npm. Sao chép `.env.example` thành `.env`, sau đó cấu hình các dịch vụ cần dùng.
+
+```sh
+npm ci
+npm ci --prefix backend
+npm ci --prefix frontend
+npm run dev
+```
+
+Mở [giao diện tại localhost:5173](http://localhost:5173). Để kiểm tra trước khi phát hành, chạy `npm run build` và `npm test` trên nhánh có cấu hình kiểm tra.
+
+| Thư mục | Nội dung |
+| --- | --- |
+| `frontend/` | Giao diện React, cấu hình Vite và tài nguyên công khai |
+| `backend/` | API Express, dữ liệu học và tích hợp dịch vụ |
+| `database/` | Định nghĩa cấu trúc cơ sở dữ liệu |
+
+## Đóng góp và bảo mật
+
+Mở pull request với mô tả thay đổi và kết quả kiểm tra. Với báo cáo bảo mật, xem [chính sách bảo mật](SECURITY.md) để biết cách liên hệ riêng.
