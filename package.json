@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "description": "NihongoHub — Nền tảng Web App học tiếng Nhật N5 thông minh với AI, gamification và giao diện chuẩn quốc tế",
   "scripts": {
-    "test": "node --test backend/scripts/test_ai_key_pool.js backend/scripts/test_announcement_popups.js backend/scripts/test_catalog_integrity.js backend/scripts/test_deploy_smoke.js",
+    "test": "node --test backend/scripts/test_ai_key_pool.js backend/scripts/test_announcement_popups.js backend/scripts/test_auth_flows.js backend/scripts/test_catalog_integrity.js backend/scripts/test_deploy_smoke.js",
     "dev": "concurrently -n \"API,WEB\" -c \"magenta.bold,pink.bold\" \"npm run dev:backend\" \"npm run dev:frontend\"",
     "start": "node backend/server.js",
     "build": "npm --prefix backend install && npm --prefix frontend install --include=dev && npm --prefix frontend run build",

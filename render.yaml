@@ -21,3 +21,7 @@ services:
         sync: false
       - key: KEEP_ALIVE_URL
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: OTP_FROM_EMAIL
+        sync: false

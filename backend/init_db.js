@@ -211,6 +211,9 @@ async function autoInitDatabase(pool) {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_ip VARCHAR(100);
       ALTER TABLE users ADD COLUMN IF NOT EXISTS last_device VARCHAR(255);
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_digest TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_expires_at TIMESTAMPTZ;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_attempts INTEGER NOT NULL DEFAULT 0;
 
       CREATE TABLE IF NOT EXISTS user_activity_logs (
         id SERIAL PRIMARY KEY, user_id INT, user_email VARCHAR(255), user_name VARCHAR(255),

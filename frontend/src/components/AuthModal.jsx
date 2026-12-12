@@ -16,7 +16,8 @@ import {
   Zap,
   BookOpen,
   KeyRound,
-  Check
+  Check,
+  Loader2
 } from 'lucide-react';
 import { sounds } from '../services/sounds';
 
@@ -163,6 +164,7 @@ export default function AuthModal() {
 
   const handleFormSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setSuccessMsg('');
     setLoading(true);
@@ -564,15 +566,7 @@ export default function AuthModal() {
 
             {/* Form: tách riêng <div> cho chế độ Đăng ký để trình duyệt tuyệt đối không gắn menu chọn mật khẩu lưu sẵn */}
             {authMode === 'register' ? (
-              <div
-                className="space-y-4"
-                onKeyDown={function (e) {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleFormSubmit(e);
-                  }
-                }}
-              >
+              <form className="space-y-4" onSubmit={handleFormSubmit}>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     Họ và tên học viên
@@ -701,14 +695,13 @@ export default function AuthModal() {
                 </div>
 
                 <button
-                  type="button"
+                  type="submit"
                   disabled={loading}
-                  onClick={handleFormSubmit}
                   className="w-full py-3 bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 hover:brightness-110 text-white font-extrabold text-sm shadow-lotus transition-all disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {loading ? <Loader2 size={18} className="animate-spin" /> : <span>Đăng ký tài khoản</span>}
                 </button>
-              </div>
+              </form>
             ) : (
             <form onSubmit={handleFormSubmit} className="space-y-4">
               {/* Email (Login or Forgot Request Step) */}

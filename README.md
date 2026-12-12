@@ -30,3 +30,7 @@ Mở [giao diện tại localhost:5173](http://localhost:5173). Để kiểm tra
 ## Đóng góp và bảo mật
 
 Mở pull request với mô tả thay đổi và kết quả kiểm tra. Với báo cáo bảo mật, xem [chính sách bảo mật](SECURITY.md) để biết cách liên hệ riêng.
+
+## Email đặt lại mật khẩu
+
+Trên Render Free, đặt `RESEND_API_KEY` và `OTP_FROM_EMAIL` trong biến môi trường của dịch vụ. Dùng địa chỉ người gửi thuộc tên miền đã xác minh trong Resend. Trên máy chủ có hỗ trợ SMTP, có thể cấu hình `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` và địa chỉ người gửi tương ứng. Mẫu cấu hình trong `.env.example` chỉ liệt kê tên biến.

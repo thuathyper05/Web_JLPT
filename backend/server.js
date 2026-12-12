@@ -224,8 +224,19 @@ function formatAuthUser(u) {
   };
 }
 
+function registrationConflict(res, user) {
+  const google = user?.auth_provider === 'google';
+  return res.status(409).json({
+    success: false,
+    code: 'EMAIL_IN_USE',
+    message: google
+      ? 'Email này đã được liên kết với Google. Hãy chọn Đăng nhập bằng Google.'
+      : 'Email này đã có tài khoản. Hãy đăng nhập hoặc đặt lại mật khẩu.'
+  });
+}
+
 app.post('/api/auth/register', async (req, res) => {
-  const { username, email, password, confirmPassword } = req.body;
+  const { username, email, password, confirmPassword } = req.body || {};
   if (!username || !email || !password) {
     return res.status(400).json({ success: false, message: 'Vui lòng điền đầy đủ thông tin.' });
   }
@@ -243,15 +254,17 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const cleanEmail = email.trim().toLowerCase();
+  if (cleanEmail.length > 150 || Buffer.byteLength(password) > 72) {
+    return res.status(400).json({ success: false, message: 'Email quá dài hoặc mật khẩu vượt quá 72 byte.' });
+  }
+  if (isConfiguredAdminEmail(cleanEmail)) return registrationConflict(res);
   const cleanUsername = stripHtmlTags(username).slice(0, 60) || cleanEmail.split('@')[0];
   const passwordHash = bcrypt.hashSync(password, 10);
 
   if (db.pool && db.isDbConnected()) {
     try {
-      const checkRes = await db.pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [cleanEmail]);
-      if (checkRes.rows.length > 0) {
-        return res.status(400).json({ success: false, message: 'Email này đã được đăng ký trong hệ thống.' });
-      }
+      const checkRes = await db.pool.query('SELECT auth_provider FROM users WHERE LOWER(email) = $1 ORDER BY id LIMIT 1', [cleanEmail]);
+      if (checkRes.rows[0]) return registrationConflict(res, checkRes.rows[0]);
 
       const insertRes = await db.pool.query(
         'INSERT INTO users (username, email, password_hash, auth_provider, role, created_at) VALUES ($1, $2, $3, $4, $5, NOW()) RETURNING id, username, email, role',
@@ -269,7 +282,8 @@ app.post('/api/auth/register', async (req, res) => {
         user: formatAuthUser(newUser)
       });
     } catch (err) {
-      console.error('Database register error:', err);
+      if (err.code === '23505') return registrationConflict(res);
+      console.error('Database register error:', err.code || err.name);
     }
   }
 
@@ -279,9 +293,7 @@ app.post('/api/auth/register', async (req, res) => {
 
   // Fallback in-memory
   const existing = inMemoryUsers.find(u => u.email.toLowerCase() === cleanEmail);
-  if (existing) {
-    return res.status(400).json({ success: false, message: 'Email này đã được đăng ký.' });
-  }
+  if (existing) return registrationConflict(res, existing);
 
   const newUser = {
     id: nextMemoryUserId++,
@@ -489,207 +501,120 @@ app.post('/api/auth/social-login', async (req, res) => {
   });
 });
 
-// Helper function to send real OTP verification email via nodemailer
-async function sendRealPasswordResetOtpEmail(toEmail, otpCode, username = 'Học viên') {
-  const smtpUser = process.env.EMAIL_USER || process.env.SMTP_USER;
-  const smtpPass = process.env.EMAIL_PASS || process.env.SMTP_PASS;
+const sendPasswordResetEmail = require('./services/passwordResetEmail').createPasswordResetMailer();
+const resetCodeLifetime = 15 * 60 * 1000;
+const otpUnavailable = 'Chưa thể gửi mã qua email. Vui lòng thử lại sau.';
+const otpInvalid = 'Mã xác thực không đúng, hết hạn hoặc đã dùng. Vui lòng yêu cầu mã mới.';
 
-  const htmlContent = `
-<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Mã Xác Thực OTP Cấp Lại Mật Khẩu</title>
-</head>
-<body style="margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #1e293b; line-height: 1.6;">
-  <div style="max-width: 560px; margin: 0 auto; background: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 4px 24px rgba(0,0,0,0.06); border: 1px solid #e2e8f0;">
-    
-    <div style="background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #881337 100%); padding: 36px 28px; text-align: center; color: #ffffff;">
-      <div style="display: inline-block; background: rgba(255,255,255,0.12); padding: 6px 16px; border-radius: 9999px; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; color: #fbcfe8; margin-bottom: 12px; border: 1px solid rgba(255,255,255,0.2);">
-        HỆ THỐNG XÁC THỰC BẢO MẬT TÀI KHOẢN
-      </div>
-      <h1 style="margin: 0; font-size: 24px; font-weight: 900; letter-spacing: -0.5px; color: #ffffff;">
-        Cấp Lại Mật Khẩu Tài Khoản
-      </h1>
-      <p style="margin: 8px 0 0; font-size: 13px; color: #cbd5e1;">
-        Nền tảng học và ôn luyện thi năng lực tiếng Nhật thông minh
-      </p>
-    </div>
-
-    <div style="padding: 32px 28px;">
-      <p style="font-size: 15px; font-weight: 700; color: #0f172a; margin: 0 0 16px 0;">
-        Xin chào ${username || 'Học viên'},
-      </p>
-      <p style="font-size: 14px; color: #475569; margin: 0 0 20px 0; line-height: 1.6;">
-        Hệ thống nhận được yêu cầu cấp lại mật khẩu đăng nhập cho tài khoản liên kết với địa chỉ email: <strong style="color: #0f172a;">${toEmail}</strong>.
-      </p>
-      <p style="font-size: 14px; color: #475569; margin: 0 0 24px 0; line-height: 1.6;">
-        Vui lòng sử dụng mã xác thực OTP gồm 6 chữ số dưới đây để tiến hành thiết lập mật khẩu mới:
-      </p>
-
-      <div style="background: #fff1f2; border: 2px dashed #f43f5e; border-radius: 16px; padding: 24px 16px; text-align: center; margin: 24px 0;">
-        <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.5px; color: #be123c; margin-bottom: 10px;">
-          MÃ XÁC THỰC OTP CỦA BẠN
-        </div>
-        <div style="font-size: 40px; font-weight: 900; letter-spacing: 10px; color: #9f1239; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace; padding-left: 10px;">
-          ${otpCode}
-        </div>
-        <div style="display: inline-block; margin-top: 12px; font-size: 12px; font-weight: 700; color: #e11d48; background: #ffe4e6; padding: 4px 12px; border-radius: 9999px;">
-          Thời gian hiệu lực: 15 phút
-        </div>
-      </div>
-
-      <div style="background: #f8fafc; border-radius: 12px; border-left: 4px solid #f43f5e; padding: 14px 16px; margin: 24px 0; font-size: 12.5px; color: #64748b; line-height: 1.6;">
-        <strong style="color: #0f172a; display: block; margin-bottom: 4px;">Nguyên tắc an toàn bảo mật:</strong>
-        Mã OTP chỉ sử dụng một lần và có giá trị xác nhận quyền sở hữu tài khoản. Tuyệt đối không chia sẻ mã này cho bất kỳ ai, kể cả nhân viên hỗ trợ. Nếu bạn không gửi yêu cầu này, hãy yên tâm bỏ qua email, mật khẩu hiện tại của bạn vẫn được bảo vệ nguyên vẹn.
-      </div>
-
-      <div style="font-size: 13px; color: #64748b; margin-top: 24px;">
-        Trân trọng,<br>
-        <strong style="color: #0f172a;">Đội ngũ Kỹ thuật & Quản trị Hệ thống</strong>
-      </div>
-    </div>
-
-    <div style="background: #f8fafc; padding: 20px 28px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #f1f5f9; line-height: 1.6;">
-      <p style="margin: 0 0 4px 0;">
-      </p>
-      <p style="margin: 0; font-size: 11px; color: #cbd5e1;">
-        Đây là thư tự động gửi từ hệ thống học tập. Vui lòng không phản hồi trực tiếp vào địa chỉ gửi tự động này.
-      </p>
-    </div>
-
-  </div>
-</body>
-</html>
-  `;
-
-  // Dispatch email via Gmail SMTP
-  if (smtpUser && smtpPass) {
-    try {
-      const transporter = nodemailer.createTransport({
-        service: 'gmail',
-        auth: {
-          user: smtpUser.trim(),
-          pass: smtpPass.replace(/\s+/g, '').trim()
-        }
-      });
-
-      await transporter.sendMail({
-        from: `"HYPER JLPT" <${smtpUser.trim()}>`,
-        to: toEmail,
-        subject: `[HYPER JLPT] Mã xác thực OTP đặt lại mật khẩu: ${otpCode}`,
-        html: htmlContent
-      });
-      return { success: true };
-    } catch (err) {
-      console.error(`[Email OTP Error] Không thể gửi thư qua Gmail SMTP:`, err.message);
-      return { success: false, error: err.message };
-    }
-  } else {
-    console.warn(`[Email OTP] Chưa cấu hình EMAIL_PASS trong backend/.env. Thư OTP thực tế đã được chuẩn bị và sẵn sàng gửi.`);
-    return { success: false, reason: 'missing_credentials' };
-  }
+function passwordResetDigest(email, otp) {
+  return crypto.createHmac('sha256', JWT_SECRET).update(JSON.stringify(['password-reset', email, otp])).digest('hex');
 }
 
 app.post('/api/auth/send-otp', async (req, res) => {
-  const { email } = req.body;
-  if (typeof email !== 'string' || email.length > 254 || !email.trim()) {
-    return res.status(400).json({ success: false, message: 'Vui lòng cung cấp địa chỉ email.' });
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+  if (email.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ success: false, message: 'Vui lòng nhập địa chỉ email hợp lệ.' });
+  }
+  const connected = db.isDbConnected();
+  if (!sendPasswordResetEmail || (!connected && (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER))) {
+    return res.status(503).json({ success: false, message: otpUnavailable });
   }
 
-  const cleanEmail = email.trim().toLowerCase();
-  const otp = crypto.randomInt(100000, 1000000).toString();
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const digest = passwordResetDigest(email, otp);
+  let memoryUser;
+  let reservedId;
 
-  let userFound = false;
-  let username = 'Học viên';
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const userRes = await db.pool.query('SELECT id, username FROM users WHERE LOWER(email) = $1', [cleanEmail]);
-      if (userRes.rows.length === 0) {
-        return res.status(404).json({ success: false, message: 'Địa chỉ email này chưa được đăng ký trong hệ thống.' });
-      }
-
-      userFound = true;
-      username = userRes.rows[0].username || 'Học viên';
-
-      await db.pool.query(
-        "UPDATE users SET reset_token = $1, reset_token_expiry = NOW() + INTERVAL '15 minutes' WHERE id = $2",
-        [otp, userRes.rows[0].id]
-      );
-    } catch (err) {
-      console.error('Send OTP db error:', err);
+  try {
+    if (isConfiguredAdminEmail(email)) return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản học viên.' });
+    const account = connected
+      ? (await db.pool.query('SELECT id, status FROM users WHERE LOWER(email) = $1 ORDER BY id LIMIT 1', [email])).rows[0]
+      : inMemoryUsers.find(user => user.email === email);
+    if (!account || account.status === 'banned') {
+      return res.status(404).json({ success: false, message: 'Không tìm thấy tài khoản học viên có thể đặt lại mật khẩu.' });
     }
+    if (connected) {
+      const reservation = await db.pool.query(
+        `UPDATE users SET password_reset_digest = $2, password_reset_expires_at = NOW() + INTERVAL '15 minutes',
+          password_reset_attempts = 0 WHERE id = $1 AND status IS DISTINCT FROM 'banned'
+          AND (password_reset_expires_at IS NULL OR password_reset_expires_at <= NOW() + INTERVAL '14 minutes') RETURNING id`,
+        [account.id, digest]
+      );
+      reservedId = reservation.rows[0]?.id;
+    } else if (!account.passwordReset || account.passwordReset.expires <= Date.now() + resetCodeLifetime - 60000) {
+      memoryUser = account;
+      memoryUser.passwordReset = { digest, expires: Date.now() + resetCodeLifetime, attempts: 0 };
+    }
+    if (!reservedId && !memoryUser) {
+      return res.status(429).json({ success: false, message: 'Vui lòng chờ 60 giây trước khi yêu cầu mã mới.' });
+    }
+
+    await sendPasswordResetEmail(email, otp);
+    return res.json({ success: true, emailSent: true, message: 'Đã gửi mã xác thực. Vui lòng kiểm tra hộp thư đến hoặc thư rác.' });
+  } catch (error) {
+    if (reservedId) {
+      await db.pool.query(
+        'UPDATE users SET password_reset_digest = NULL, password_reset_expires_at = NULL WHERE id = $1 AND password_reset_digest = $2',
+        [reservedId, digest]
+      ).catch(() => {});
+    }
+    if (memoryUser?.passwordReset?.digest === digest) delete memoryUser.passwordReset;
+    console.error('[Password reset] Email could not be sent:', error.code || error.name);
+    return res.status(503).json({ success: false, message: otpUnavailable });
   }
-
-  // Also update in-memory user if exists
-  const memUser = inMemoryUsers.find(u => u.email.toLowerCase() === cleanEmail);
-  if (memUser) {
-    userFound = true;
-    memUser.reset_token = otp;
-    memUser.reset_token_expiry = Date.now() + 15 * 60 * 1000;
-  }
-
-  if (!userFound && (!db.pool || !db.isDbConnected())) {
-    return res.status(404).json({ success: false, message: 'Địa chỉ email này chưa được đăng ký trong hệ thống.' });
-  }
-
-  // Dispatch real professional email to user's mailbox
-  const emailResult = await sendRealPasswordResetOtpEmail(cleanEmail, otp, username);
-
-  // Return clean production response without exposing OTP in JSON
-  return res.json({
-    success: true,
-    emailSent: emailResult.success,
-    message: `Mã OTP xác thực 6 chữ số đã được gửi trực tiếp đến email ${cleanEmail}. Vui lòng kiểm tra hộp thư đến (Inbox) hoặc thư mục Thư rác/Spam.`
-  });
 });
 
 app.post('/api/auth/reset-password-otp', async (req, res) => {
-  const { email, otp, newPassword, confirmPassword } = req.body;
-  if (typeof email !== 'string' || email.length > 254 || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim()) || !newPassword) {
-    return res.status(400).json({ success: false, message: 'Vui lòng điền đầy đủ mã OTP và mật khẩu mới.' });
+  const { email, otp, newPassword, confirmPassword } = req.body || {};
+  const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!cleanEmail || cleanEmail.length > 150 || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim()) ||
+      typeof newPassword !== 'string' || newPassword.length < 6 || Buffer.byteLength(newPassword) > 72 ||
+      newPassword !== confirmPassword) {
+    return res.status(400).json({ success: false, message: 'Nhập mã 6 số và xác nhận mật khẩu mới từ 6 ký tự, tối đa 72 byte.' });
+  }
+  const connected = db.isDbConnected();
+  if (!connected && (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER)) {
+    return res.status(503).json({ success: false, message: 'Dịch vụ tài khoản đang tạm gián đoạn.' });
   }
 
-  if (typeof newPassword !== 'string' || newPassword.length < 6) {
-    return res.status(400).json({ success: false, message: 'Mật khẩu mới phải có tối thiểu 6 ký tự.' });
-  }
-
-  if (confirmPassword && newPassword !== confirmPassword) {
-    return res.status(400).json({ success: false, message: 'Mật khẩu xác nhận không trùng khớp.' });
-  }
-
-  const cleanEmail = email.trim().toLowerCase();
-  const passwordHash = await bcrypt.hash(newPassword, 10);
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const userRes = await db.pool.query(
-        'UPDATE users SET password_hash = $3, reset_token = NULL, reset_token_expiry = NULL WHERE LOWER(email) = $1 AND reset_token = $2 AND reset_token_expiry > NOW() RETURNING id',
-        [cleanEmail, otp.trim(), passwordHash]
+  try {
+    if (isConfiguredAdminEmail(cleanEmail)) return res.status(400).json({ success: false, message: otpInvalid });
+    const digest = passwordResetDigest(cleanEmail, otp.trim());
+    const hash = await bcrypt.hash(newPassword, 10);
+    let changed = false;
+    if (connected) {
+      const attempt = await db.pool.query(
+        `UPDATE users SET
+          password_hash = CASE WHEN password_reset_digest = $2 THEN $3 ELSE password_hash END,
+          password_reset_expires_at = CASE WHEN password_reset_digest = $2 THEN NULL ELSE password_reset_expires_at END,
+          password_reset_digest = CASE WHEN password_reset_digest = $2 THEN NULL ELSE password_reset_digest END,
+          password_reset_attempts = password_reset_attempts + 1
+          WHERE LOWER(email) = $1 AND status IS DISTINCT FROM 'banned' AND password_reset_digest IS NOT NULL
+          AND password_reset_attempts < 5 AND password_reset_expires_at > NOW()
+          RETURNING password_reset_digest IS NULL AS changed`,
+        [cleanEmail, digest, hash]
       );
-
-      if (userRes.rows.length === 0) {
-        return res.status(400).json({ success: false, message: 'Mã OTP không chính xác hoặc đã hết hiệu lực.' });
+      changed = attempt.rows.some(row => row.changed);
+    } else {
+      const user = inMemoryUsers.find(item => item.email === cleanEmail && item.status !== 'banned');
+      const pending = user?.passwordReset;
+      if (pending && pending.expires > Date.now() && pending.attempts < 5) {
+        pending.attempts++;
+        if (pending.digest === digest) {
+          user.password_hash = hash;
+          delete user.passwordReset;
+          changed = true;
+        }
       }
-
-
-      return res.json({
-        success: true,
-        message: 'Cấp mật khẩu mới thành công! Bạn có thể đăng nhập ngay bây giờ.'
-      });
-    } catch (err) {
-      console.error('Reset password db error:', err);
-      return res.status(500).json({ success: false, message: 'Lỗi xác thực mã OTP. Vui lòng thử lại.' });
     }
+    if (!changed) return res.status(400).json({ success: false, message: otpInvalid });
+    return res.json({ success: true, message: 'Đã đổi mật khẩu. Bạn có thể đăng nhập bằng mật khẩu mới.' });
+  } catch (error) {
+    console.error('[Password reset] Verification failed:', error.code || error.name);
+    return res.status(503).json({ success: false, message: 'Chưa thể đặt lại mật khẩu. Vui lòng thử lại sau.' });
   }
-
-  return res.status(400).json({
-    success: false,
-    message: 'Mã OTP không chính xác hoặc đã hết hiệu lực.'
-  });
 });
+
 
 app.get('/api/auth/me', async (req, res) => {
   if (!req.user) {
