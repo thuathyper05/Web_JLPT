@@ -449,13 +449,8 @@ export function getKanjiMnemonicInfo(kanjiChar, hanViet = '', meaning = '') {
     return KANJI_MNEMONICS[kanjiChar];
   }
 
-  // Nếu chưa có trong từ điển mẫu, sinh mẹo nhớ thông minh dựa trên nghĩa và Hán Việt
   return {
-    radicals: [
-      { char: kanjiChar, name: hanViet || 'Hán tự', meaning: meaning || 'Chữ Hán' }
-    ],
-    origin: 'Chữ Hán chuẩn theo hệ thống chữ tượng hình Đông Á.',
-    mnemonic: `Hán tự [${kanjiChar}] có âm Hán Việt là [${hanViet}], mang ý nghĩa "${meaning}". Hãy liên tưởng chữ với hình ảnh thực tế để ghi nhớ sâu sắc!`,
+    radicals: [],
     strokeOrderTip: 'Quy tắc bút thuận: Từ trên xuống dưới, từ trái qua phải, ngang trước sổ sau, bao ngoài trước đóng đáy sau.'
   };
 }

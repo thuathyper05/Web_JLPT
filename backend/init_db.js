@@ -8,6 +8,8 @@ async function autoInitDatabase(pool) {
 
   const client = await pool.connect();
   try {
+    await client.query('BEGIN');
+    await client.query('SELECT pg_advisory_xact_lock(74054650)');
     // 1. Create Core Schema if not exists
     await client.query(`
       CREATE TABLE IF NOT EXISTS users (
@@ -204,6 +206,25 @@ async function autoInitDatabase(pool) {
       ALTER TABLE users ADD COLUMN IF NOT EXISTS auth_provider VARCHAR(50) DEFAULT 'local';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(50) DEFAULT 'user';
       ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS status VARCHAR(50) DEFAULT 'active';
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS lock_reason TEXT;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMPTZ;
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_ip VARCHAR(100);
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS last_device VARCHAR(255);
+
+      CREATE TABLE IF NOT EXISTS user_activity_logs (
+        id SERIAL PRIMARY KEY, user_id INT, user_email VARCHAR(255), user_name VARCHAR(255),
+        action VARCHAR(100) NOT NULL, device_type VARCHAR(100), os_name VARCHAR(100),
+        browser_name VARCHAR(100), ip_address VARCHAR(100), user_agent TEXT, details JSONB,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS idx_activity_logs_created_at ON user_activity_logs(created_at DESC);
+      CREATE TABLE IF NOT EXISTS system_notifications (
+        id SERIAL PRIMARY KEY, title VARCHAR(255) NOT NULL, content TEXT NOT NULL,
+        type VARCHAR(50) DEFAULT 'info', target_level VARCHAR(20) DEFAULT 'all',
+        author VARCHAR(100) DEFAULT 'Admin', is_active BOOLEAN DEFAULT true,
+        created_at TIMESTAMPTZ DEFAULT NOW()
+      );
 
       ALTER TABLE lessons ADD COLUMN IF NOT EXISTS level VARCHAR(10) DEFAULT 'N5';
       ALTER TABLE lessons DROP CONSTRAINT IF EXISTS lessons_lesson_number_key;
@@ -241,198 +262,96 @@ async function autoInitDatabase(pool) {
       ALTER TABLE user_gamification ADD COLUMN IF NOT EXISTS target_per_day INT DEFAULT 10;
     `);
 
-    // 3. Check if full educational dataset exists
-    const vocabCountRes = await client.query('SELECT COUNT(*) FROM vocabularies');
-    const totalVocab = parseInt(vocabCountRes.rows[0].count, 10);
+    const { rows: [emptyTables] } = await client.query(`
+      SELECT NOT EXISTS (SELECT 1 FROM particles) AS particles,
+             NOT EXISTS (SELECT 1 FROM particle_exercises) AS particle_exercises
+    `);
 
-    const kanjiCountRes = await client.query('SELECT COUNT(*) FROM kanji');
-    const totalKanji = parseInt(kanjiCountRes.rows[0].count, 10);
+    // The bundled catalog drives reads. Mirror vocabulary IDs for progress foreign keys.
+    const lessonsData = fs.readFileSync(path.join(DATA_DIR, 'all_lessons.json'), 'utf8');
+    const vocabData = fs.readFileSync(path.join(DATA_DIR, 'all_vocabularies.json'), 'utf8');
+    await client.query(`
+      INSERT INTO lessons (level, lesson_number, title, description)
+      SELECT level, lesson_number, title, description
+      FROM jsonb_to_recordset($1::jsonb)
+        AS item(level text, lesson_number int, title text, description text)
+      ON CONFLICT (level, lesson_number) DO UPDATE
+      SET title = EXCLUDED.title, description = EXCLUDED.description
+      WHERE (lessons.title, lessons.description) IS DISTINCT FROM (EXCLUDED.title, EXCLUDED.description)
+    `, [lessonsData]);
 
-    const grammarCountRes = await client.query('SELECT COUNT(*) FROM grammar_points');
-    const totalGrammar = parseInt(grammarCountRes.rows[0].count, 10);
+    // Archive legacy positions while keeping their IDs and progress references valid.
+    await client.query('UPDATE vocabularies SET order_num = -id WHERE id < 1000000000 AND order_num > 0');
+    // Free changed or retired catalog positions before applying the new order.
+    await client.query(`
+      WITH catalog AS (
+        SELECT id, level, lesson_number, order_num
+        FROM jsonb_to_recordset($1::jsonb) AS item(id int, level text, lesson_number int, order_num int)
+      )
+      UPDATE vocabularies AS old SET order_num = -old.id
+      WHERE old.id >= 1000000000 AND old.order_num > 0 AND NOT EXISTS (
+        SELECT 1 FROM catalog
+        WHERE catalog.id = old.id AND (catalog.level, catalog.lesson_number, catalog.order_num)
+          = (old.level, old.lesson_number, old.order_num)
+      )
+    `, [vocabData]);
+    await client.query(`
+      INSERT INTO vocabularies (
+        id, lesson_id, level, lesson_number, order_num, kanji, kana, clean_kana,
+        romaji, vietnamese, clean_vietnamese, example_jp, example_vi, usage_note
+      )
+      SELECT v.id, l.id, v.level, v.lesson_number, v.order_num, v.kanji, v.kana, v.clean_kana,
+             v.romaji, v.vietnamese, v.clean_vietnamese, v.example_jp, v.example_vi, v.usage_note
+      FROM jsonb_to_recordset($1::jsonb) AS v(
+        id int, level text, lesson_number int, order_num int, kanji text, kana text,
+        clean_kana text, romaji text, vietnamese text, clean_vietnamese text,
+        example_jp text, example_vi text, usage_note text
+      )
+      LEFT JOIN lessons l ON l.level = v.level AND l.lesson_number = v.lesson_number AND v.lesson_number > 0
+      ON CONFLICT (id) DO UPDATE SET
+        lesson_id = EXCLUDED.lesson_id, level = EXCLUDED.level, lesson_number = EXCLUDED.lesson_number,
+        order_num = EXCLUDED.order_num, kanji = EXCLUDED.kanji, kana = EXCLUDED.kana,
+        clean_kana = EXCLUDED.clean_kana, romaji = EXCLUDED.romaji, vietnamese = EXCLUDED.vietnamese,
+        clean_vietnamese = EXCLUDED.clean_vietnamese, example_jp = EXCLUDED.example_jp,
+        example_vi = EXCLUDED.example_vi, usage_note = EXCLUDED.usage_note
+    `, [vocabData]);
 
-    // If database has fewer than 9000 vocabularies (e.g. old N5 database with ~1500 words), upgrade dataset
-    if (totalVocab < 9000 || totalKanji < 500 || totalGrammar < 200) {
-      console.log(`[Auto Seed] Multi-level dataset upgrade required. Current status: vocabularies (${totalVocab}/9584), kanji (${totalKanji}/607), grammar (${totalGrammar}/276).`);
-      console.log('[Auto Seed] Refreshing educational tables to complete full N5 - N1 library...');
-
-      // Truncate educational tables cleanly with cascade
-      await client.query(`
-        TRUNCATE TABLE particle_exercises, particles, grammar_points, kanji, vocabularies, lessons RESTART IDENTITY CASCADE;
-      `);
-
-      // Seed Lessons
-      const lessonsFile = path.join(DATA_DIR, 'all_lessons.json');
-      if (fs.existsSync(lessonsFile)) {
-        const lessonsData = JSON.parse(fs.readFileSync(lessonsFile, 'utf8'));
-        for (const l of lessonsData) {
-          await client.query(`
-            INSERT INTO lessons (level, lesson_number, title, description)
-            VALUES ($1, $2, $3, $4)
-            ON CONFLICT (level, lesson_number) DO NOTHING
-          `, [l.level, l.lesson_number, l.title, l.description]);
-        }
-        console.log(`[Auto Seed] Seeded ${lessonsData.length} lessons.`);
+    // Seed Particles
+    const particlesFile = path.join(DATA_DIR, 'all_particles.json');
+    if (emptyTables.particles && fs.existsSync(particlesFile)) {
+      const particlesData = JSON.parse(fs.readFileSync(particlesFile, 'utf8'));
+      for (const p of particlesData) {
+        await client.query(`
+          INSERT INTO particles (level, particle, role, meaning, example, translation, notes)
+          VALUES ($1, $2, $3, $4, $5, $6, $7)
+        `, [p.level, p.particle, p.role, p.meaning, p.example, p.translation, p.notes]);
       }
-
-      // Build lesson map
-      const lessonRows = await client.query('SELECT id, level, lesson_number FROM lessons');
-      const lessonIdMap = {};
-      lessonRows.rows.forEach(function(r) {
-        lessonIdMap[r.level + '_' + r.lesson_number] = r.id;
-      });
-
-      // Seed Vocabularies
-      const vocabFile = path.join(DATA_DIR, 'all_vocabularies.json');
-      if (fs.existsSync(vocabFile)) {
-        const vocabData = JSON.parse(fs.readFileSync(vocabFile, 'utf8'));
-        const BATCH_SIZE = 400;
-        for (let i = 0; i < vocabData.length; i += BATCH_SIZE) {
-          const batch = vocabData.slice(i, i + BATCH_SIZE);
-          const values = [];
-          const placeholders = [];
-          let paramIdx = 1;
-
-          for (const v of batch) {
-            const lessonId = lessonIdMap[v.level + '_' + v.lesson_number] || null;
-            placeholders.push(`($${paramIdx}, $${paramIdx+1}, $${paramIdx+2}, $${paramIdx+3}, $${paramIdx+4}, $${paramIdx+5}, $${paramIdx+6}, $${paramIdx+7}, $${paramIdx+8}, $${paramIdx+9}, $${paramIdx+10}, $${paramIdx+11}, $${paramIdx+12})`);
-            values.push(
-              lessonId,
-              v.level || 'N5',
-              v.lesson_number || 1,
-              v.order_num || 1,
-              v.kanji || '',
-              v.kana || '',
-              v.clean_kana || v.kana || '',
-              v.romaji || '',
-              v.vietnamese || '',
-              v.clean_vietnamese || v.vietnamese || '',
-              v.example_jp || '',
-              v.example_vi || '',
-              v.usage_note || ''
-            );
-            paramIdx += 13;
-          }
-
-          const query = `
-            INSERT INTO vocabularies (
-              lesson_id, level, lesson_number, order_num,
-              kanji, kana, clean_kana, romaji,
-              vietnamese, clean_vietnamese, example_jp, example_vi, usage_note
-            ) VALUES ${placeholders.join(', ')}
-          `;
-          await client.query(query, values);
-        }
-        console.log(`[Auto Seed] Seeded ${vocabData.length} vocabularies successfully.`);
-      }
-
-      // Seed Kanji
-      const kanjiFile = path.join(DATA_DIR, 'all_kanji.json');
-      if (fs.existsSync(kanjiFile)) {
-        const kanjiData = JSON.parse(fs.readFileSync(kanjiFile, 'utf8'));
-        for (const k of kanjiData) {
-          await client.query(`
-            INSERT INTO kanji (level, lesson_number, kanji, onyomi, kunyomi, han_viet, meaning, stroke_count, examples)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-            ON CONFLICT (level, kanji) DO NOTHING
-          `, [
-            k.level,
-            k.lesson_number || 1,
-            k.kanji,
-            k.onyomi || '',
-            k.kunyomi || '',
-            k.han_viet || '',
-            k.meaning || '',
-            k.stroke_count || 5,
-            JSON.stringify(k.examples || [])
-          ]);
-        }
-        console.log(`[Auto Seed] Seeded ${kanjiData.length} kanji successfully.`);
-      }
-
-      // Seed Grammar
-      const grammarFile = path.join(DATA_DIR, 'all_grammar.json');
-      if (fs.existsSync(grammarFile)) {
-        const grammarData = JSON.parse(fs.readFileSync(grammarFile, 'utf8'));
-        for (const g of grammarData) {
-          await client.query(`
-            INSERT INTO grammar_points (level, lesson_number, order_num, title, structure, meaning, usage_notes, examples)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-          `, [
-            g.level,
-            g.lesson_number || 1,
-            g.order_num || 1,
-            g.title,
-            g.structure || '',
-            g.meaning || '',
-            g.usage_notes || '',
-            JSON.stringify(g.examples || [])
-          ]);
-        }
-        console.log(`[Auto Seed] Seeded ${grammarData.length} grammar points.`);
-      }
-
-      // Seed Particles
-      const particlesFile = path.join(DATA_DIR, 'all_particles.json');
-      if (fs.existsSync(particlesFile)) {
-        const particlesData = JSON.parse(fs.readFileSync(particlesFile, 'utf8'));
-        for (const p of particlesData) {
-          await client.query(`
-            INSERT INTO particles (level, particle, role, meaning, example, translation, notes)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-          `, [p.level, p.particle, p.role, p.meaning, p.example, p.translation, p.notes]);
-        }
-        console.log(`[Auto Seed] Seeded ${particlesData.length} particles.`);
-      }
-
-      // Seed Particle Exercises
-      const exercisesFile = path.join(DATA_DIR, 'all_particle_exercises.json');
-      if (fs.existsSync(exercisesFile)) {
-        const exercisesData = JSON.parse(fs.readFileSync(exercisesFile, 'utf8'));
-        for (const e of exercisesData) {
-          await client.query(`
-            INSERT INTO particle_exercises (level, sentence_jp, sentence_vi, options, correct_answer, explanation)
-            VALUES ($1, $2, $3, $4, $5, $6)
-          `, [
-            e.level || 'N5',
-            e.sentence_jp || e.question || '',
-            e.sentence_vi || e.explanation || '',
-            JSON.stringify(e.options || []),
-            e.correct_answer || e.answer || '',
-            e.explanation || ''
-          ]);
-        }
-        console.log(`[Auto Seed] Seeded ${exercisesData.length} particle exercises.`);
-      }
-
-      console.log('[Auto Seed] Complete! All tables and JLPT datasets ready.');
-    } else {
-      // Independent check for particle exercises in case previous run was interrupted
-      const exCountRes = await client.query('SELECT COUNT(*) FROM particle_exercises');
-      const totalExercises = parseInt(exCountRes.rows[0].count, 10);
-      if (totalExercises === 0) {
-        const exercisesFile = path.join(DATA_DIR, 'all_particle_exercises.json');
-        if (fs.existsSync(exercisesFile)) {
-          const exercisesData = JSON.parse(fs.readFileSync(exercisesFile, 'utf8'));
-          for (const e of exercisesData) {
-            await client.query(`
-              INSERT INTO particle_exercises (level, sentence_jp, sentence_vi, options, correct_answer, explanation)
-              VALUES ($1, $2, $3, $4, $5, $6)
-            `, [
-              e.level || 'N5',
-              e.sentence_jp || e.question || '',
-              e.sentence_vi || e.explanation || '',
-              JSON.stringify(e.options || []),
-              e.correct_answer || e.answer || '',
-              e.explanation || ''
-            ]);
-          }
-          console.log(`[Auto Seed] Seeded ${exercisesData.length} particle exercises.`);
-        }
-      }
-      console.log(`[PostgreSQL Schema] Database verified healthy with ${totalVocab} vocabularies, ${totalKanji} kanji, ${totalGrammar} grammar points.`);
+      console.log(`[Auto Seed] Seeded ${particlesData.length} particles.`);
     }
+
+    // Seed Particle Exercises
+    const exercisesFile = path.join(DATA_DIR, 'all_particle_exercises.json');
+    if (emptyTables.particle_exercises && fs.existsSync(exercisesFile)) {
+      const exercisesData = JSON.parse(fs.readFileSync(exercisesFile, 'utf8'));
+      for (const e of exercisesData) {
+        await client.query(`
+          INSERT INTO particle_exercises (level, sentence_jp, sentence_vi, options, correct_answer, explanation)
+          VALUES ($1, $2, $3, $4, $5, $6)
+        `, [
+          e.level || 'N5',
+          e.sentence_jp || e.question || '',
+          e.sentence_vi || e.explanation || '',
+          JSON.stringify(e.options || []),
+          e.correct_answer || e.answer || '',
+          e.explanation || ''
+        ]);
+      }
+      console.log(`[Auto Seed] Seeded ${exercisesData.length} particle exercises.`);
+    }
+
+    await client.query('COMMIT');
   } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
     console.error('[Database Auto-Init] Error:', err.message);
     throw err;
   } finally {

@@ -8,7 +8,6 @@ import {
   AnimatedMasterCrestIcon,
   AnimatedReviewLanternIcon,
   AnimatedKanjiBrushIcon,
-  AnimatedAiCoachMascot,
   AnimatedStreakFlame
 } from '../components/ExclusiveAnimatedIcons';
 import {
@@ -25,13 +24,18 @@ import {
   ChevronRight,
   Target,
   Headphones,
-  Newspaper,
   RotateCw,
   Clock,
   Check,
   X
 } from 'lucide-react';
 import { sounds } from '../services/sounds';
+
+function greetingForHour(hour) {
+  if (hour >= 5 && hour < 11) return 'おはようございます';
+  if (hour >= 11 && hour < 18) return 'こんにちは';
+  return 'こんばんは';
+}
 
 export default function DashboardPage() {
   const { user, currentLevel = 'N5', setActiveTab, setSelectedLesson, selectedLesson, gamification, guestProgress, askAi, setDailyTarget } = useApp();
@@ -46,6 +50,7 @@ export default function DashboardPage() {
   const [levelVocabs, setLevelVocabs] = useState([]);
   const [manualOffset, setManualOffset] = useState(0);
   const [hourIndex, setHourIndex] = useState(Math.floor(Date.now() / (1000 * 60 * 60)));
+  const [greeting, setGreeting] = useState(() => greetingForHour(new Date().getHours()));
 
   // Fallback word if network fails
   const fallbackWord = {
@@ -78,14 +83,20 @@ export default function DashboardPage() {
 
   // Hourly word timer: checks every 60s if clock hour changed
   useEffect(() => {
-    const timer = setInterval(() => {
+    function refreshClock() {
+      setGreeting(greetingForHour(new Date().getHours()));
       const currentH = Math.floor(Date.now() / (1000 * 60 * 60));
       if (currentH !== hourIndex) {
         setHourIndex(currentH);
         setManualOffset(0); // Reset manual rotation at top of new hour
       }
-    }, 60000);
-    return () => clearInterval(timer);
+    }
+    const timer = setInterval(refreshClock, 15000);
+    window.addEventListener('focus', refreshClock);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('focus', refreshClock);
+    };
   }, [hourIndex]);
 
   // Pick the deterministic hourly word
@@ -167,7 +178,7 @@ export default function DashboardPage() {
   const progressPercent = Math.min(100, Math.round((todayWords / Math.max(1, targetWords)) * 100));
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto pb-12 animate-in fade-in duration-300">
+    <div className="space-y-6 max-w-7xl mx-auto pb-12 page-reveal">
       {/* ── 1. GREETING WITH REAL AVATAR SUPPORT ── */}
       <div className="flex items-center gap-3 sm:gap-4 min-w-0 max-w-full">
         {user && (user.avatar_url || user.avatar) ? (
@@ -185,9 +196,9 @@ export default function DashboardPage() {
           </div>
         ) : null}
         <div className="min-w-0 flex-1">
-          <h1 className="text-lg sm:text-2xl font-extrabold text-slate-900 tracking-tight flex items-baseline gap-1.5 min-w-0 mb-0">
-            <span className="font-jp text-pink-600 shrink-0">こんにちは,</span>
-            <span className="truncate">{user?.username || 'Bạn'}</span>
+          <h1 className="mb-0 min-w-0 text-lg font-extrabold tracking-tight text-slate-900 sm:text-2xl">
+            <span className="font-jp text-pink-600" lang="ja">{greeting},</span>{' '}
+            <span className="break-words">{user?.username || 'Bạn'}</span>
           </h1>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
             Lộ trình JLPT {currentLevel} | {stats.studied}/{stats.totalVocab} từ đã học
@@ -199,15 +210,12 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-5">
         {/* Left 2 Cols: Main Learning Hero Card — Seigaiha + Phú Sĩ + Torii + Mây Kumo trôi + Sakura rơi */}
         <div
-          className="lg:col-span-2 rounded-3xl p-6 sm:p-8 relative overflow-hidden border border-pink-200/80 shadow-lotus flex flex-col justify-between gap-6"
-          style={{
-            background: 'linear-gradient(130deg, #fff5f8 0%, #ffffff 48%, #fff8ec 82%, #eff6ff 100%)'
-          }}
+          className="lg:col-span-2 rounded-xl border border-slate-200 border-t-2 border-t-primary bg-white p-6 sm:p-8 relative overflow-hidden flex flex-col justify-between gap-6"
         >
           {/* Hoa văn sóng biển Seigaiha + Phong cảnh Phú Sĩ / Torii / Mây trôi / Hoa Anh Đào chuyển động */}
           <svg
             viewBox="0 0 680 300"
-            className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover"
+            className="pointer-events-none select-none absolute inset-0 h-full w-full dashboard-lesson-pattern"
             preserveAspectRatio="xMaxYMid slice"
             aria-hidden="true"
           >
@@ -230,7 +238,7 @@ export default function DashboardPage() {
             </defs>
 
             {/* Nền sóng Seigaiha dịu mắt */}
-            <rect width="680" height="300" fill="url(#seigaihaPattern)" />
+            <g className="jp-anim-seigaiha"><rect width="716" height="300" fill="url(#seigaihaPattern)" /></g>
 
             {/* Mặt trời bình minh Hinomaru thở sáng liên tục */}
             <g className="jp-sun-breath">
@@ -284,7 +292,7 @@ export default function DashboardPage() {
 
           <div className="relative z-10 space-y-4">
             {/* Lesson Tag Pill */}
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/90 border border-pink-200/90 text-pink-700 text-xs font-extrabold shadow-2xs backdrop-blur-xs">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-md bg-rose-50 border border-rose-100 text-rose-700 text-xs font-semibold">
               <SakuraPulse size={14} />
               <span>
                 {currentLevel === 'N4' ? `Bài ${selectedLesson || 26} Minna no Nihongo II` :
@@ -310,7 +318,7 @@ export default function DashboardPage() {
               </div>
               <div className="w-full h-2.5 rounded-full bg-white/90 border border-pink-100 overflow-hidden p-0.5 shadow-inner">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-pink-500 via-rose-500 to-amber-400 transition-all duration-500"
+                  className="h-full rounded-full bg-primary transition-all duration-500"
                   style={{ width: `${Math.max(2, Math.min(100, (stats.studied / Math.max(1, stats.totalVocab)) * 100))}%` }}
                 />
               </div>
@@ -329,7 +337,7 @@ export default function DashboardPage() {
                 }
                 setActiveTab('lessons');
               }}
-              className="min-h-[44px] px-5 bg-gradient-to-r from-pink-600 to-rose-500 hover:brightness-105 border-b-2 border-rose-800 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-2 transition-all active:translate-y-0.5 cursor-pointer"
+              className="min-h-[44px] px-5 ui-button-primary border-b-2 border-rose-800 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-2 transition-all active:translate-y-0.5 cursor-pointer"
             >
               <Play size={15} fill="white" />
               <span>Học bài {selectedLesson || (currentLevel === 'N4' ? 26 : 1)}</span>
@@ -350,7 +358,6 @@ export default function DashboardPage() {
 
         {/* Right 1 Col: Chuỗi & Mục Tiêu Hôm Nay (Nâng cấp hoạt ảnh cao cấp) */}
         <div className="ui-card p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden">
-          <div className="pointer-events-none absolute -top-10 -right-10 w-32 h-32 rounded-full bg-gradient-to-br from-pink-100/70 to-amber-100/50 blur-2xl" aria-hidden="true" />
           <div className="relative z-10">
             <div className="flex justify-between items-center mb-3.5">
               <div className="flex items-center gap-2">
@@ -405,7 +412,7 @@ export default function DashboardPage() {
               <div className="min-w-0 flex-1 space-y-2">
                 <div className={`relative overflow-hidden flex items-center gap-2 px-3 py-2 rounded-2xl border ${
                   (gamification?.current_streak || 0) > 0
-                    ? 'bg-gradient-to-r from-amber-50 via-orange-50/70 to-rose-50/60 border-amber-200/80'
+                    ? 'bg-amber-50 border-amber-200/80'
                     : 'bg-slate-50 border-slate-200/80'
                 }`}>
                   {(gamification?.current_streak || 0) > 0 && (
@@ -421,8 +428,10 @@ export default function DashboardPage() {
                       </div>
                       <div className="text-[11px] text-slate-500 font-medium truncate">
                         {isTargetMet
-                          ? 'Đã giữ vững chuỗi hôm nay'
-                          : `Cần thêm ${Math.max(0, targetWords - todayWords)} từ hôm nay`}
+                          ? 'Đã đạt mục tiêu — Chuỗi +1 hôm nay'
+                          : (gamification?.current_streak || 0) > 0
+                          ? `Cần thêm ${Math.max(0, targetWords - todayWords)} từ để giữ và tăng chuỗi`
+                          : `Học đủ ${Math.max(0, targetWords - todayWords)} từ nữa để bắt đầu chuỗi`}
                       </div>
                     </div>
                   </div>
@@ -484,8 +493,8 @@ export default function DashboardPage() {
                       className={`relative w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center transition-all duration-300 ${
                         day.isToday
                           ? isMet
-                            ? 'bg-gradient-to-tr from-emerald-500 to-teal-500 text-white shadow-sm ring-4 ring-emerald-100 scale-105'
-                            : 'bg-rose-50 text-rose-700 border-2 border-rose-500 ring-4 ring-rose-100/80 scale-105 font-black text-xs'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-400'
+                            : 'bg-rose-50 text-rose-700 border-2 border-primary font-black text-xs'
                           : day.isPast
                           ? isMet
                             ? 'bg-emerald-50 text-emerald-600 border border-emerald-300 shadow-2xs'
@@ -545,13 +554,10 @@ export default function DashboardPage() {
       </div>
 
       {/* ── AI SENSEI LEARNING COACH (GỌN 1 HÀNG THANH LỊCH + HOA VĂN SÓNG CHUYỂN ĐỘNG) ── */}
-      <div
-        className="relative overflow-hidden rounded-2xl border border-rose-200/85 shadow-sm px-4 py-3.5 sm:px-5 sm:py-4"
-        style={{ background: 'linear-gradient(125deg, #ffffff 0%, #fff7fa 58%, #fffaf2 100%)' }}
-      >
+      <section className="relative overflow-hidden rounded-xl border border-slate-200 bg-white px-4 py-3.5 sm:px-5 sm:py-4" aria-label="Gợi ý học tập">
         <svg
           viewBox="0 0 600 120"
-          className="pointer-events-none select-none absolute inset-0 w-full h-full opacity-55"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full dashboard-coach-pattern"
           preserveAspectRatio="xMaxYMid slice"
           aria-hidden="true"
         >
@@ -564,17 +570,18 @@ export default function DashboardPage() {
             <rect width="640" height="120" fill="url(#coachSeigaiha)" />
           </g>
         </svg>
-
         <div className="relative z-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-3.5">
           <div className="flex items-center gap-3.5 min-w-0 flex-1">
-            <AnimatedAiCoachMascot size="md" />
+            <span className="relative grid size-10 shrink-0 place-items-center rounded-md bg-rose-50 text-rose-700" aria-hidden="true">
+              <span className="pointer-events-none absolute inset-0 rounded-md border border-rose-200 jp-anim-ripple" />
+              <BookOpen size={19} className="relative jp-anim-coach-float" />
+            </span>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-xs sm:text-sm font-extrabold text-slate-900 tracking-tight">
-                  Gợi ý từ AI Sensei
+                  Gợi ý học tập
                 </span>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white border border-rose-200 text-rose-700 font-bold text-[10px]">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
                   <span>{currentLevel}</span>
                 </span>
               </div>
@@ -590,7 +597,7 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={function () { setActiveTab(stats.needsReview > 0 ? 'notebook' : 'practice'); }}
-              className="flex-1 md:flex-initial min-h-[38px] px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-105 text-white text-xs font-extrabold shadow-sm transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
+              className="flex-1 md:flex-initial min-h-[38px] px-4 py-2 rounded-xl ui-button-primary text-white text-xs font-extrabold shadow-sm transition-all active:scale-[0.98] cursor-pointer whitespace-nowrap"
             >
               {stats.needsReview > 0 ? 'Ôn từ ngay' : 'Luyện gõ'}
             </button>
@@ -612,7 +619,7 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
-      </div>
+      </section>
 
       {/* ── 3. MIDDLE ROW: 4 STATS CARDS VỚI 4 ICON HOẠT ẢNH ĐỘC QUYỀN ── */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -620,9 +627,9 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={function () { setActiveTab('lessons'); }}
-          className="ui-card-interactive p-5 text-left cursor-pointer group"
+          className="learner-stat p-4 sm:p-5 text-left cursor-pointer group"
         >
-          <div className="mb-3.5 group-hover:scale-105 transition-transform duration-200">
+          <div className="mb-3.5">
             <AnimatedVocabScrollIcon />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-none">
@@ -636,9 +643,9 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={function () { setActiveTab('notebook'); }}
-          className="ui-card-interactive p-5 text-left cursor-pointer group"
+          className="learner-stat p-4 sm:p-5 text-left cursor-pointer group"
         >
-          <div className="mb-3.5 group-hover:scale-105 transition-transform duration-200">
+          <div className="mb-3.5">
             <AnimatedMasterCrestIcon />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-none">
@@ -654,9 +661,9 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={function () { setActiveTab('notebook'); }}
-          className="ui-card-interactive p-5 text-left cursor-pointer group"
+          className="learner-stat p-4 sm:p-5 text-left cursor-pointer group"
         >
-          <div className="mb-3.5 group-hover:scale-105 transition-transform duration-200">
+          <div className="mb-3.5">
             <AnimatedReviewLanternIcon />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-none">
@@ -670,9 +677,9 @@ export default function DashboardPage() {
         <button
           type="button"
           onClick={function () { setActiveTab('kanji'); }}
-          className="ui-card-interactive p-5 text-left cursor-pointer group"
+          className="learner-stat p-4 sm:p-5 text-left cursor-pointer group"
         >
-          <div className="mb-3.5 group-hover:scale-105 transition-transform duration-200">
+          <div className="mb-3.5">
             <AnimatedKanjiBrushIcon />
           </div>
           <div className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight leading-none">
@@ -686,16 +693,13 @@ export default function DashboardPage() {
       {/* ── 4. BOTTOM ROW: TỪ VỰNG THEO GIỜ + LUYỆN TẬP NHANH ── */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* Left: Từ vựng theo giờ (Lotus Pink Gradient Card) */}
-        <div className="rounded-3xl bg-gradient-to-br from-pink-600 via-rose-600 to-fuchsia-700 text-white p-6 sm:p-7 shadow-lotus-lg flex flex-col justify-between relative overflow-hidden">
-          <div className="absolute right-0 bottom-0 text-white/10 font-jp font-black text-8xl pointer-events-none select-none -mr-4 -mb-4" aria-hidden="true">
-            時
-          </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 flex flex-col justify-between relative overflow-hidden">
 
           <div>
             <div className="flex justify-between items-center mb-3">
               <div className="flex items-center gap-1.5">
-                <Clock size={14} className="text-pink-100" />
-                <span className="text-[11px] font-black text-pink-100 uppercase tracking-wider">
+                <Clock size={14} className="text-rose-700" />
+                <span className="text-[11px] font-black text-rose-700 uppercase tracking-wider">
                   TỪ THEO GIỜ - CẤP ĐỘ {currentLevel}
                 </span>
               </div>
@@ -707,7 +711,7 @@ export default function DashboardPage() {
                     sounds.playFlip();
                     setManualOffset(function (prev) { return prev + 1; });
                   }}
-                  className="w-8 h-8 rounded-full bg-white/15 hover:bg-white/30 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center transition-colors cursor-pointer"
                   title="Đổi sang từ vựng khác ngẫu nhiên"
                 >
                   <RotateCw size={14} />
@@ -716,7 +720,7 @@ export default function DashboardPage() {
                   type="button"
                   aria-label="Nghe phát âm chuẩn Tokyo"
                   onClick={function () { speakJapanese(currentHourlyWord.kanji, currentHourlyWord.kana || currentHourlyWord.clean_kana); }}
-                  className="w-8 h-8 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  className="w-8 h-8 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 flex items-center justify-center transition-colors cursor-pointer"
                   title="Nghe phát âm chuẩn Tokyo"
                 >
                   <Volume2 size={15} />
@@ -731,12 +735,12 @@ export default function DashboardPage() {
                 romaji={currentHourlyWord.romaji}
                 showRomaji={true}
                 size="4xl"
-                kanjiClassName="text-white"
-                furiganaClassName="text-pink-100"
-                romajiClassName="text-pink-100/90 font-mono"
+                kanjiClassName="text-slate-900"
+                furiganaClassName="text-rose-700"
+                romajiClassName="text-slate-600 font-mono"
               />
             </div>
-            <p className="text-xs text-white font-medium bg-black/20 p-2.5 rounded-xl backdrop-blur-sm mt-2 text-center">
+            <p className="text-sm text-slate-700 bg-slate-50 border border-slate-100 p-2.5 rounded-md mt-2 text-center">
               Ý nghĩa: <strong>{currentHourlyWord.vietnamese || currentHourlyWord.clean_vietnamese || currentHourlyWord.meaning}</strong>
             </p>
           </div>
@@ -744,7 +748,7 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={function () { askAi('explain_vocab', currentHourlyWord, `AI Phân Tích: ${currentHourlyWord.kanji || currentHourlyWord.kana}`); }}
-            className="w-full min-h-[44px] mt-4 py-2.5 rounded-xl bg-white text-pink-700 font-extrabold text-xs shadow-md hover:bg-pink-50 flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer"
+            className="w-full min-h-[44px] mt-4 py-2.5 rounded-xl ui-button-secondary font-semibold text-sm flex items-center justify-center gap-1.5 transition-all duration-200 cursor-pointer"
           >
             <Sparkles size={14} className="text-pink-600" />
             <span>AI giải thích nguồn gốc & ngữ cảnh</span>
@@ -765,7 +769,7 @@ export default function DashboardPage() {
                 onClick={function () { setActiveTab('flashcard'); }}
                 className="p-4 rounded-2xl border border-purple-100 bg-purple-50/40 hover:bg-purple-50 hover:border-purple-300 hover:shadow-sm cursor-pointer transition-all duration-200 group text-left"
               >
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-purple-500 to-fuchsia-500 text-white shadow-sm flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
                   <Layers size={18} />
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Flashcard 3D</h4>
@@ -778,7 +782,7 @@ export default function DashboardPage() {
                 onClick={function () { setActiveTab('quiz'); }}
                 className="p-4 rounded-2xl border border-emerald-100 bg-emerald-50/40 hover:bg-emerald-50 hover:border-emerald-300 hover:shadow-sm cursor-pointer transition-all duration-200 group text-left"
               >
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-500 text-white shadow-sm flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
                   <CheckSquare size={18} />
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Trắc nghiệm</h4>
@@ -791,7 +795,7 @@ export default function DashboardPage() {
                 onClick={function () { setActiveTab('practice'); }}
                 className="p-4 rounded-2xl border border-blue-100 bg-blue-50/40 hover:bg-blue-50 hover:border-blue-300 hover:shadow-sm cursor-pointer transition-all duration-200 group text-left"
               >
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-500 text-white shadow-sm flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
                   <Keyboard size={18} />
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Luyện gõ</h4>
@@ -804,7 +808,7 @@ export default function DashboardPage() {
                 onClick={function () { setActiveTab('listening'); }}
                 className="p-4 rounded-2xl border border-rose-100 bg-rose-50/40 hover:bg-rose-50 hover:border-rose-300 hover:shadow-sm cursor-pointer transition-all duration-200 group text-left"
               >
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500 to-pink-600 text-white shadow-sm flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
+                <div className="w-10 h-10 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
                   <Headphones size={18} />
                 </div>
                 <h4 className="font-extrabold text-xs text-slate-900 mb-0.5">Luyện nghe</h4>
@@ -816,14 +820,6 @@ export default function DashboardPage() {
           <div className="pt-4 border-t border-pink-100/80 mt-4 flex flex-wrap justify-between items-center gap-2 text-xs text-slate-600">
             <span>Muốn ôn tập trợ từ hoặc mini-game nối từ?</span>
             <div className="flex items-center gap-3">
-              <button
-                type="button"
-                onClick={function () { setActiveTab('forum'); }}
-                className="text-slate-600 font-bold hover:text-pink-700 hover:underline flex items-center gap-1 cursor-pointer"
-              >
-                <Newspaper size={13} />
-                <span>Diễn đàn & Tin tức</span>
-              </button>
               <button
                 type="button"
                 onClick={function () { setActiveTab('wordmatch'); }}

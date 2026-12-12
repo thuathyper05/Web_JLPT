@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import LessonPicker from '../components/LessonPicker';
+import useLessonOptions from '../services/useLessonOptions';
 import { useApp } from '../context/AppContext';
 import StudyHero from '../components/StudyHero.jsx';
 import StudyTabs from '../components/StudyTabs.jsx';
@@ -40,6 +42,7 @@ import {
 export default function ListeningPage() {
   const { currentLevel, askAi } = useApp();
   const activeLevel = currentLevel || 'N5';
+  const lessonOptions = useLessonOptions(activeLevel);
 
   // Chế độ xem: 'dialogue' (Luyện nghe đề thi), 'roadmap' (Lộ trình), 'methods' (Phương pháp), 'vocab' (Chuỗi từ vựng)
   const [activeTab, setActiveTab] = useState('dialogue');
@@ -289,16 +292,10 @@ export default function ListeningPage() {
     };
   }, [track, isAnswered, playbackSpeed, activeTab]);
 
-  const lessonList = useMemo(function () {
-    if (activeLevel === 'N4') {
-      return Array.from({ length: 25 }, function (_, i) {
-        return i + 26;
-      });
-    }
-    return Array.from({ length: 25 }, function (_, i) {
-      return i + 1;
-    });
-  }, [activeLevel]);
+  const listeningLessonOptions = activeTab === 'vocab' ? lessonOptions : [...new Set(levelTracks.map(item => Number(item.lesson)))]
+    .filter(number => Number.isInteger(number) && number > 0)
+    .sort((a, b) => a - b)
+    .map(number => lessonOptions.find(item => item.lesson_number === number) || { lesson_number: number, title: 'Luyện nghe' });
 
   return (
     <div className="space-y-4 sm:space-y-5 max-w-6xl mx-auto pb-20 page-reveal">
@@ -313,24 +310,8 @@ export default function ListeningPage() {
           </p>
         </div>
 
-        <select
-          aria-label="Chọn bài học"
-          value={lessonChoice}
-          onChange={function (e) {
-            sounds.playFlip();
-            setLessonChoice(e.target.value);
-          }}
-          className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white shadow-2xs text-xs font-bold text-slate-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-pink-500 max-w-full sm:max-w-[220px]"
-        >
-          <option value="all">Tất cả bài ({activeLevel})</option>
-          {lessonList.map(function (n) {
-            return (
-              <option key={n} value={String(n)}>
-                Bài {n < 10 ? '0' + n : n} | {activeLevel}
-              </option>
-            );
-          })}
-        </select>
+        <div className="w-full min-w-0 sm:max-w-sm"><LessonPicker level={activeLevel} lessons={listeningLessonOptions} selected={lessonChoice === 'all' ? 'all' : Number(lessonChoice)}
+                onSelect={value => { sounds.playFlip(); setLessonChoice(String(value)); }} /></div>
       </div>
 
       {/* Thanh 4 tab gọn đồng bộ */}

@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
-import { vocabService, dictionaryService, speakJapanese } from '../services/api';
+import api, { vocabService, dictionaryService, speakJapanese } from '../services/api';
 import FuriganaWord from './FuriganaWord';
 import SakuraPulse from './SakuraPulse';
 import AccountProfileModal from './AccountProfileModal';
 import {
   Menu,
   RefreshCw,
-  Zap,
   Bell,
   User,
   LogOut,
@@ -20,7 +19,6 @@ import {
   Volume2,
   BookOpen,
   Flame,
-  Gamepad2,
   CheckCheck,
   Bookmark,
   Award,
@@ -89,54 +87,55 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
   // Notification State
   const [notificationOpen, setNotificationOpen] = useState(false);
   const notificationRef = useRef(null);
-  const [notifications, setNotifications] = useState([
-    {
-      id: 1,
-      title: 'Duy trì chuỗi ngày học',
-      message: 'Bạn đang có chuỗi học tập đều đặn! Hãy học thêm từ vựng hôm nay để giữ chuỗi.',
-      time: '10 phút trước',
-      read: false,
-      tab: 'lessons',
-      type: 'streak',
-      icon: Flame,
-      color: 'text-amber-500 bg-amber-50 border-amber-200'
-    },
-    {
-      id: 2,
-      title: 'Khu Trò Chơi Tiếng Nhật đã sẵn sàng',
-      message: 'Thử sức Nối từ, Phản xạ Kanji 60s, Đoán nghĩa nhanh và Ghép chữ Kana để ghi điểm kỷ lục!',
-      time: '1 giờ trước',
-      read: false,
-      tab: 'games',
-      type: 'game',
-      icon: Gamepad2,
-      color: 'text-pink-600 bg-pink-50 border-pink-200'
-    },
-    {
-      id: 3,
-      title: 'AI Sensei: Phân tích lỗi sai',
-      message: 'Sensei đã sẵn sàng giải đáp mọi thắc mắc từ vựng và ngữ pháp cho bạn.',
-      time: '3 giờ trước',
-      read: false,
-      tab: 'notebook',
-      type: 'ai',
-      icon: Sparkles,
-      color: 'text-pink-600 bg-pink-50 border-pink-200'
-    },
-    {
-      id: 4,
-      title: 'Thử thách Nối Từ 60s',
-      message: 'Kỷ lục mới đang chờ bạn! Ghép các cặp từ vựng nhanh nhất để nhận thêm điểm thưởng.',
-      time: 'Hôm qua',
-      read: true,
-      tab: 'wordmatch',
-      type: 'game',
-      icon: Zap,
-      color: 'text-purple-600 bg-purple-50 border-purple-200'
-    }
-  ]);
+  const [systemNotifications, setSystemNotifications] = useState([]);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const notificationOwner = String(user?.id || 'guest');
+  const [readNotifications, setReadNotifications] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('jlpt_learning_notices_v1')) || {}; }
+    catch { return {}; }
+  });
+  useEffect(() => {
+    const request = new AbortController();
+    const refresh = () => api.get('/notifications/system', { signal: request.signal })
+      .then(({ data }) => {
+        if (!request.signal.aborted && Array.isArray(data.notifications)) setSystemNotifications(data.notifications);
+      })
+      .catch(() => {});
+    refresh();
+    return () => request.abort();
+  }, [notificationOpen]);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  useEffect(() => {
+    try { localStorage.setItem('jlpt_learning_notices_v1', JSON.stringify(readNotifications)); }
+    catch {}
+  }, [readNotifications]);
+
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const words = gamification?.today_words_count || 0;
+  const target = Math.max(1, gamification?.target_per_day || 10);
+  const streak = gamification?.current_streak || 0;
+  const goalMet = words >= target;
+  const noticesRead = readNotifications[notificationOwner] || {};
+  const notifications = [
+    {
+      id: 'goal:' + today + ':' + goalMet,
+      title: goalMet ? 'Đã đạt mục tiêu hôm nay' : 'Mục tiêu học hôm nay',
+      message: goalMet ? 'Bạn đã học ' + words + ' từ.' : 'Còn ' + (target - words) + ' từ để đạt mục tiêu.',
+      tab: 'lessons', time: 'Hôm nay', icon: BookOpen, color: 'bg-rose-50 text-rose-700'
+    },
+    ...(streak ? [{
+      id: 'streak:' + today + ':' + streak, title: 'Chuỗi ' + streak + ' ngày học',
+      message: 'Xem tiến độ học tập của bạn.', time: 'Hôm nay', tab: 'home',
+      icon: Flame, color: 'bg-amber-50 text-amber-700'
+    }] : []),
+    ...systemNotifications.filter(item => !item.target_level || item.target_level.toUpperCase() === 'ALL' ||
+      item.target_level === currentLevel).map(item => ({
+      id: 'system:' + item.id, title: item.title, message: item.content,
+      time: item.created_at ? new Date(item.created_at).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) : '',
+      icon: Bell, color: 'bg-indigo-50 text-indigo-700'
+    }))
+  ].map(item => ({ ...item, read: Boolean(noticesRead[item.id]) }));
+  const unreadCount = notifications.filter(item => !item.read).length;
 
   const levels = [
     { id: 'N5', title: 'Cấp độ N5', badge: 'Căn bản', status: 'ready', desc: 'Minna no Nihongo I (Bài 1 - 25)' },
@@ -318,21 +317,23 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
     setActiveTab('dictionary');
   };
 
-  const handleNotificationClick = (item) => {
-    sounds.playFlip();
-    setNotifications((prev) =>
-      prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
-    );
-    setNotificationOpen(false);
+  function markNotificationsRead(items) {
+    setReadNotifications(previous => ({
+      ...previous,
+      [notificationOwner]: {
+        ...previous[notificationOwner],
+        ...Object.fromEntries(items.map(item => [item.id, true]))
+      }
+    }));
+  }
+
+  function handleNotificationClick(item) {
+    markNotificationsRead([item]);
     if (item.tab) {
+      setNotificationOpen(false);
       setActiveTab(item.tab);
     }
-  };
-
-  const handleMarkAllRead = () => {
-    sounds.playCorrect();
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  };
+  }
 
   // Helper for Level Badge Styling
   const getLevelBadgeClass = (lvl) => {
@@ -353,7 +354,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
 
   return (
     <>
-      <header className="h-16 px-3 sm:px-6 md:px-8 bg-white/95 backdrop-blur-md border-b border-pink-100/80 sticky top-0 z-30 flex items-center justify-between gap-2">
+      <header className="learner-header h-16 px-3 sm:px-6 md:px-8 bg-white border-b border-slate-200 sticky top-0 z-30 flex items-center justify-between gap-2">
         {/* ── LEFT: MOBILE TOGGLE, DESKTOP COLLAPSE & LEVEL SELECTOR ── */}
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
@@ -419,7 +420,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
         </div>
 
         {/* ── CENTER: THANH TRA CỨU TỪ ĐIỂN CAO CẤP ── */}
-        <div ref={searchRef} className="flex-1 max-w-lg mx-2 sm:mx-4 relative">
+        <div ref={searchRef} className="flex-1 min-w-0 max-w-lg mx-2 sm:mx-4 relative">
           <div className="relative hidden sm:flex items-center group">
             <Search size={15} className="absolute left-3.5 text-slate-400 group-focus-within:text-rose-500 transition-colors pointer-events-none" />
             <input
@@ -467,13 +468,13 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
               title="Tra cứu từ điển N5 - N1"
             >
               <Search size={15} className="text-pink-600 shrink-0" />
-              <span className="text-[11px] font-bold whitespace-nowrap">Tra cứu</span>
+              <span className="learner-search-label text-[11px] font-bold whitespace-nowrap">Tra cứu</span>
             </button>
           </div>
 
           {/* ── DESKTOP ADVANCED DICTIONARY OVERLAY ── */}
           {searchOpen && (
-            <div className="hidden sm:flex absolute top-11 left-0 right-0 w-[580px] lg:w-[660px] -translate-x-12 sm:translate-x-0 bg-white rounded-3xl shadow-2xl border border-pink-100 p-4 z-50 animate-in fade-in slide-in-from-top-1 max-h-[min(75vh,560px)] overflow-hidden flex-col">
+            <div className="learner-search-popover hidden sm:flex absolute top-11 bg-white rounded-3xl shadow-2xl border border-pink-100 p-4 z-50 animate-in fade-in slide-in-from-top-1 max-h-[min(75vh,560px)] overflow-hidden flex-col">
               {/* Body Content */}
               <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-1 pr-1 divide-y divide-pink-50/70">
                 {!searchQuery.trim() ? (
@@ -547,7 +548,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
                               key={topic.label + idx}
                               type="button"
                               onClick={function () { handleExecuteSearch(topic.query); }}
-                              className="p-2.5 rounded-xl bg-gradient-to-r from-pink-50/50 to-rose-50/30 hover:from-pink-100/70 hover:to-rose-100/50 border border-pink-100 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
+                              className="p-2.5 rounded-xl bg-rose-50/50 hover:bg-rose-50 border border-pink-100 text-left transition-all cursor-pointer flex items-center justify-between gap-2"
                             >
                               <span className="text-xs font-bold text-slate-800 truncate">{topic.label}</span>
                               <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black bg-white text-pink-700 border border-pink-200 shrink-0">
@@ -704,7 +705,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
                           {searchResults.kanji.map((kItem) => (
                             <div
                               key={`k_${kItem.id || kItem.kanji}`}
-                              className="p-2.5 rounded-2xl border border-pink-100 bg-gradient-to-r from-pink-50/30 to-white hover:border-pink-300 transition-colors flex items-center justify-between gap-2"
+                              className="p-2.5 rounded-2xl border border-pink-100 bg-white hover:border-pink-300 transition-colors flex items-center justify-between gap-2"
                             >
                               <div className="flex items-center gap-2.5 min-w-0">
                                 <span className="text-2xl font-black font-jp text-pink-700">
@@ -812,7 +813,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
                 setNotificationOpen(!notificationOpen);
               }}
               className="p-2 rounded-2xl border border-pink-100 hover:border-pink-300 text-slate-600 hover:text-pink-600 hover:bg-pink-50 transition-colors relative cursor-pointer"
-              aria-label="Thông báo hệ thống"
+              aria-label="Thông báo học tập" aria-expanded={notificationOpen} aria-controls="learning-notifications"
             >
               <Bell size={18} />
               {unreadCount > 0 && (
@@ -823,55 +824,49 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
             </button>
 
             {notificationOpen && (
-              <div className="absolute right-0 top-12 w-80 sm:w-88 bg-white rounded-3xl shadow-2xl border border-pink-100 p-4 z-50 animate-in fade-in slide-in-from-top-1 max-h-[460px] flex flex-col">
-                <div className="flex items-center justify-between pb-3 border-b border-pink-50">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-black text-slate-900 uppercase">Thông báo học tập</span>
-                    {unreadCount > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-pink-100 text-pink-700 text-[10px] font-bold">
-                        {unreadCount} mới
-                      </span>
-                    )}
+              <section id="learning-notifications" aria-label="Thông báo học tập"
+                className="fixed inset-x-3 top-16 z-50 flex max-h-[min(70vh,32rem)] flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-12 sm:w-96"
+                onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    setNotificationOpen(false);
+                    notificationRef.current?.querySelector('button')?.focus();
+                  }
+                }}>
+                <div className="border-b border-rose-100 bg-rose-50/60 p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-bold text-slate-900">Thông báo học tập</h2>
+                    <button type="button" aria-label="Đóng thông báo" onClick={() => setNotificationOpen(false)}
+                      className="rounded-lg p-2 text-slate-600 hover:bg-white"><X size={16} /></button>
                   </div>
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={handleMarkAllRead}
-                      className="text-[11px] font-bold text-pink-600 hover:text-pink-800 cursor-pointer"
-                    >
-                      Đã đọc tất cả
-                    </button>
-                  )}
+                  <div className="mt-2 flex items-center justify-between gap-2 text-xs font-semibold text-slate-700">
+                    <span>Mục tiêu hôm nay</span><span>{words}/{target} từ</span>
+                  </div>
+                  <progress className="mt-1 block h-2 w-full accent-rose-600" aria-label="Tiến độ mục tiêu hôm nay"
+                    max={target} value={Math.min(words, target)} />
                 </div>
-
-                <div className="flex-1 overflow-y-auto py-2 divide-y divide-pink-50 space-y-1">
-                  {notifications.map((item) => {
-                    const IconComp = item.icon;
-                    return (
-                      <div
-                        key={item.id}
-                        onClick={() => handleNotificationClick(item)}
-                        className={`p-2.5 rounded-2xl cursor-pointer transition-colors flex items-start gap-3 ${
-                          item.read ? 'hover:bg-slate-50 opacity-80' : 'bg-pink-50/40 hover:bg-pink-50/70'
-                        }`}
-                      >
-                        <div className={`p-2 rounded-xl shrink-0 border ${item.color}`}>
-                          <IconComp size={16} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1">
-                            <h4 className="text-xs font-bold text-slate-900 truncate">{item.title}</h4>
-                            <span className="text-[10px] text-slate-400 shrink-0">{item.time}</span>
-                          </div>
-                          <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2 leading-relaxed">
-                            {item.message}
-                          </p>
-                        </div>
-                      </div>
-                    );
+                <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-4 py-2 text-xs">
+                  <button type="button" aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)} className="rounded-md px-2 py-1 font-semibold aria-pressed:bg-slate-100">Tất cả</button>
+                  <button type="button" aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)} className="rounded-md px-2 py-1 font-semibold aria-pressed:bg-slate-100">Chưa đọc ({unreadCount})</button>
+                  <button type="button" disabled={!unreadCount} onClick={() => markNotificationsRead(notifications)}
+                    className="ml-auto inline-flex items-center gap-1 rounded-md p-1 font-semibold text-rose-700 disabled:opacity-40"><CheckCheck size={15} /> Đánh dấu đã đọc</button>
+                </div>
+                <div className="min-h-0 overflow-y-auto divide-y divide-slate-100">
+                  {unreadOnly && !unreadCount && <p className="p-5 text-sm text-slate-500">Bạn đã đọc hết thông báo.</p>}
+                  {notifications.filter(item => !unreadOnly || !item.read).map(item => {
+                    const Icon = item.icon;
+                    return <button type="button" key={item.id} onClick={() => handleNotificationClick(item)}
+                      className={'flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-slate-50 ' + (item.read ? '' : 'bg-rose-50/40')}>
+                      <span className={'rounded-lg p-2 ' + item.color}><Icon size={16} aria-hidden="true" /></span>
+                      <span className="min-w-0 flex-1 break-words">
+                        <span className="block text-sm font-semibold text-slate-900">{item.title}</span>
+                        <span className="mt-1 block whitespace-pre-wrap text-xs text-slate-600">{item.message}</span>
+                        {item.time && <span className="mt-1 block text-[11px] text-slate-500">{item.time}</span>}
+                      </span>
+                      {!item.read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-rose-600" aria-label="Chưa đọc" />}
+                    </button>;
                   })}
                 </div>
-              </div>
+              </section>
             )}
           </div>
 
@@ -908,7 +903,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
                         />
                       ) : null}
                       <div
-                        className={`avatar-fallback w-7 h-7 rounded-xl bg-gradient-to-tr from-pink-600 to-rose-500 text-white items-center justify-center font-bold text-xs shrink-0 ${userAvatar ? 'hidden' : 'flex'}`}
+                        className={`avatar-fallback w-7 h-7 rounded-xl bg-pink-600 text-white items-center justify-center font-bold text-xs shrink-0 ${userAvatar ? 'hidden' : 'flex'}`}
                       >
                         {(userName || 'H').charAt(0).toUpperCase()}
                       </div>
@@ -1015,7 +1010,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
                 sounds.playFlip();
                 openAuth('login');
               }}
-              className="flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-2xl bg-gradient-to-r from-pink-600 to-rose-500 text-white text-xs font-bold shadow-lotus hover:scale-105 active:scale-95 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-3 sm:px-4 py-2 rounded-2xl ui-button-primary text-white text-xs font-bold transition-all cursor-pointer"
               title="Tài khoản học viên - Đăng nhập / Đăng ký"
             >
               <User size={14} />
@@ -1033,7 +1028,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
 
       {/* ── MOBILE FULLSCREEN PREMIUM DICTIONARY OVERLAY ── */}
       {mobileSearchOpen && (
-        <div className="fixed inset-0 h-[100dvh] z-50 bg-white flex flex-col overflow-hidden animate-in fade-in">
+        <div className="learner-mobile-search fixed inset-0 h-dvh z-50 bg-white flex flex-col overflow-hidden animate-in fade-in">
           {/* Mobile Search Header */}
           <div className="p-3 border-b border-pink-100 flex items-center gap-2 bg-white/95 backdrop-blur-md">
             <div className="relative flex-1">
@@ -1286,7 +1281,7 @@ export default function Header({ onOpenMobileMenu = () => {} }) {
             <button
               type="button"
               onClick={handleViewFullDictionary}
-              className="w-full py-3 rounded-2xl bg-gradient-to-r from-pink-600 to-rose-500 text-white font-bold text-xs shadow-lotus text-center cursor-pointer"
+              className="w-full py-3 rounded-2xl bg-pink-600 text-white font-bold text-xs shadow-lotus text-center cursor-pointer"
             >
               Mở trang Từ điển đầy đủ
             </button>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import LessonPicker from '../components/LessonPicker';
 import { useApp } from '../context/AppContext';
 import { vocabService, lessonService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -288,11 +289,6 @@ export default function FlashcardPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleFlip, handleAnswer, handlePrevCard, handleNextCard]);
 
-  const fallbackLessons =
-    activeLevel === 'N4'
-      ? Array.from({ length: 25 }, (_, i) => i + 26)
-      : Array.from({ length: 25 }, (_, i) => i + 1);
-
   const completionPercentage =
     allCards.length > 0 ? Math.round((masteredWords.length / allCards.length) * 100) : 0;
 
@@ -397,24 +393,9 @@ export default function FlashcardPage() {
             </div>
 
             {/* Select Lesson & Audio/Shuffle Tools */}
-            <div className="flex items-center gap-2">
-              <select
-                value={selectedLesson}
-                onChange={(e) => setSelectedLesson(parseInt(e.target.value, 10))}
-                className="px-3 py-1.5 rounded-xl border border-pink-200 bg-pink-50/50 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 max-w-[200px] truncate cursor-pointer"
-              >
-                {lessonsList.length > 0
-                  ? lessonsList.map((l) => (
-                      <option key={l.lesson_number} value={l.lesson_number}>
-                        Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title}
-                      </option>
-                    ))
-                  : fallbackLessons.map((n) => (
-                      <option key={n} value={n}>
-                        Bài {n < 10 ? `0${n}` : n}
-                      </option>
-                    ))}
-              </select>
+            <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 sm:max-w-sm">
+              <LessonPicker level={activeLevel} lessons={lessonsList.filter(lesson => lesson.level === activeLevel)} selected={selectedLesson}
+                onSelect={setSelectedLesson} allowAll={false} />
 
               <button
                 type="button"

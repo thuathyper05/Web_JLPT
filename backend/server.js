@@ -6,15 +6,26 @@ const https = require('https');
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 const db = require('./db');
-const { generateAiResponse } = require('./services/aiService');
-const { logActivity, registerAdminRoutes } = require('./services/adminService');
+const { generateAiResponse, generateStudyFallback } = require('./services/aiService');
+const { normalizeAiRequest, isExplicitlyOffTopic } = require('./services/aiStudyPolicy');
+const { readUsage, reserveUsage } = require('./services/aiUsageStore');
+const { guestQuotaKeys } = require('./services/aiGuestIdentity');
+const { withProgressTransaction, mergeVocabularyProgress } = require('./services/progressStore');
+let activeAiRequests = 0;
+const { registerResourceRoutes, registerExamRoutes } = require('./services/resourceService');
+const { registerAnnouncementRoutes } = require('./services/announcementService');
+const { logActivity, registerAdminRoutes, requireAdmin, isConfiguredAdminEmail, loginAdmin } = require('./services/adminService');
 
 const app = express();
 app.disable('x-powered-by');
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 5050;
-const JWT_SECRET = process.env.JWT_SECRET || 'hyper_nihongohub_secret_2026';
+const JWT_SECRET = require('./services/authConfig');
+const trustedProxies = (process.env.TRUST_PROXY || '').split(',').map(value => value.trim()).filter(Boolean);
+if (trustedProxies.length) app.set('trust proxy', trustedProxies);
 const SERVER_START_TIME = Date.now();
 
 // Security Headers & Middleware
@@ -30,27 +41,44 @@ app.use(function (req, res, next) {
   }
   next();
 });
-app.use(cors());
-app.use(express.json({ limit: '1mb' }));
+const allowedOrigins = (process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
+app.use(cors({ origin: allowedOrigins }));
+app.use('/api', (req, res, next) => {
+  if (Object.values(req.query).some(value => typeof value !== 'string')) {
+    return res.status(400).json({ success: false, message: 'Tham số yêu cầu không hợp lệ.' });
+  }
+  next();
+});
+const parseJson = express.json({ limit: '1mb' });
+app.use((req, res, next) => {
+  if (req.method === 'PUT' && /^\/api\/admin\/resources\/[^/]+$/.test(req.path)) return next();
+  return parseJson(req, res, next);
+});
 
 // Bộ giới hạn tần suất (Rate Limiter) chống brute-force đăng nhập, spam OTP và spam AI
 const rateBuckets = new Map();
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of rateBuckets) {
+    if (entry.resetAt <= now) rateBuckets.delete(key);
+  }
+}, 60_000).unref();
 function createRateLimiter(bucketName, maxHits, windowMs) {
   return function (req, res, next) {
-    const ip = (req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'local').toString().split(',')[0].trim();
+    const ip = req.ip || 'local';
     const key = bucketName + ':' + ip;
     const now = Date.now();
     let entry = rateBuckets.get(key);
+    if (!entry && rateBuckets.size >= 10000) {
+      res.setHeader('Retry-After', '60');
+      return res.status(429).json({ success: false, message: 'Vui lòng thử lại sau một phút.' });
+    }
     if (!entry || entry.resetAt <= now) {
       entry = { count: 0, resetAt: now + windowMs };
     }
     entry.count += 1;
     rateBuckets.set(key, entry);
-    if (rateBuckets.size > 5000) {
-      for (const [k, v] of rateBuckets.entries()) {
-        if (v.resetAt <= now) rateBuckets.delete(k);
-      }
-    }
+
     if (entry.count > maxHits) {
       const retrySec = Math.max(1, Math.ceil((entry.resetAt - now) / 1000));
       res.setHeader('Retry-After', String(retrySec));
@@ -65,14 +93,20 @@ function createRateLimiter(bucketName, maxHits, windowMs) {
 
 const authRateLimit = createRateLimiter('auth', 20, 15 * 60 * 1000);
 const aiRateLimit = createRateLimiter('ai', 40, 5 * 60 * 1000);
+const ttsRateLimit = createRateLimiter('tts', 120, 60 * 1000);
+let draining = false;
 const writeRateLimit = createRateLimiter('write', 20, 10 * 60 * 1000);
+const adminCouponRateLimit = createRateLimiter('admin-coupon', 60, 10 * 60 * 1000);
 
 app.use('/api/auth/login', authRateLimit);
+app.use('/api/auth/social-login', authRateLimit);
+app.use('/api/admin/login', authRateLimit);
 app.use('/api/auth/register', authRateLimit);
 app.use('/api/auth/send-otp', authRateLimit);
 app.use('/api/auth/reset-password-otp', authRateLimit);
 app.use('/api/ai/query', aiRateLimit);
-app.use('/api/forum/reviews', writeRateLimit);
+app.use('/forum', (req, res) => res.status(410).type('text').send('Trang diễn đàn đã đóng.'));
+app.use('/api/forum', (req, res) => res.status(410).json({ message: 'Diễn đàn đã đóng.' }));
 app.use('/api/support/feedback', writeRateLimit);
 
 // Helper lọc thẻ HTML chống XSS cho dữ liệu người dùng nhập
@@ -85,7 +119,7 @@ function stripHtmlTags(str) {
 }
 
 // In-Memory User and Progress Storage (Works out of the box when PostgreSQL is offline)
-const inMemoryUsers = [
+const inMemoryUsers = process.env.NODE_ENV === 'production' ? [] : [
   {
     id: 1,
     username: 'Demo User',
@@ -95,6 +129,24 @@ const inMemoryUsers = [
     created_at: new Date().toISOString()
   }
 ];
+let nextMemoryUserId = 2;
+
+function rejectLockedAccount(res, user) {
+  const reason = user.lock_reason;
+  return res.status(403).json({
+    success: false,
+    code: 'ACCOUNT_LOCKED',
+    message: reason ? 'Tài khoản đã bị khóa. Lý do: ' + reason : 'Tài khoản đã bị khóa. Vui lòng liên hệ hỗ trợ.'
+  });
+}
+
+async function recordCustomerLogin(req, user, provider, action = 'Đăng nhập học viên') {
+  if (db.isDbConnected()) {
+    await logActivity(req, action, { provider }, user.id, user.email, user.username, { login: true });
+  } else {
+    user.last_login_at = new Date().toISOString();
+  }
+}
 
 const inMemoryProgress = {};
 const inMemoryGamification = {
@@ -115,15 +167,43 @@ const inMemoryGamification = {
 };
 
 // ── Auth Middleware ──
-function authenticateToken(req, res, next) {
+async function authenticateToken(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
-  if (!token) return next();
-
-  jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }, (err, user) => {
-    if (!err) req.user = user;
-    next();
-  });
+  if (!token || !req.path.startsWith('/api/') || req.path.startsWith('/api/admin/') ||
+      (req.method === 'POST' && req.path.startsWith('/api/auth/'))) return next();
+  let claims;
+  try {
+    claims = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+  } catch {
+    return next();
+  }
+  if (claims.aud === 'hyper-admin' || !claims.id) return next();
+  if (!Number.isSafeInteger(Number(claims.id)) || Number(claims.id) < 1 || Number(claims.id) > 2147483647) {
+    return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực. Vui lòng đăng nhập lại.' });
+  }
+  try {
+    let account;
+    if (db.isDbConnected()) {
+      const result = await db.pool.query('SELECT status, lock_reason FROM users WHERE id = $1 AND LOWER(email) = LOWER($2)', [claims.id, claims.email]);
+      account = result.rows[0];
+    } else if (!db.pool && process.env.NODE_ENV !== 'production') {
+      account = inMemoryUsers.find(user => user.id === claims.id && user.email === claims.email);
+    } else if (!db.pool && process.env.NODE_ENV === 'production' && !req.path.startsWith('/api/auth/')) {
+      // Preserve stateless service access when production is explicitly running without a database.
+      req.user = claims;
+      return next();
+    } else {
+      return res.status(503).json({ message: 'Dịch vụ tài khoản đang tạm gián đoạn.' });
+    }
+    if (!account) return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực.' });
+    if (account.status === 'banned') return rejectLockedAccount(res, account);
+    req.user = claims;
+    return next();
+  } catch (error) {
+    console.error('Account status check failed:', error.message);
+    return res.status(503).json({ message: 'Chưa thể kiểm tra trạng thái tài khoản.' });
+  }
 }
 
 app.use(authenticateToken);
@@ -179,6 +259,7 @@ app.post('/api/auth/register', async (req, res) => {
       );
 
       const newUser = insertRes.rows[0];
+      await recordCustomerLogin(req, newUser, 'local', 'Đăng ký học viên');
       const token = jwt.sign({ id: newUser.id, username: newUser.username, email: newUser.email, role: newUser.role }, JWT_SECRET, { expiresIn: '30d' });
 
       return res.json({
@@ -192,6 +273,10 @@ app.post('/api/auth/register', async (req, res) => {
     }
   }
 
+  if (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER) {
+    return res.status(503).json({ success: false, message: 'Dịch vụ tài khoản đang tạm gián đoạn.' });
+  }
+
   // Fallback in-memory
   const existing = inMemoryUsers.find(u => u.email.toLowerCase() === cleanEmail);
   if (existing) {
@@ -199,7 +284,7 @@ app.post('/api/auth/register', async (req, res) => {
   }
 
   const newUser = {
-    id: inMemoryUsers.length + 1,
+    id: nextMemoryUserId++,
     username: cleanUsername,
     email: cleanEmail,
     password_hash: passwordHash,
@@ -207,6 +292,7 @@ app.post('/api/auth/register', async (req, res) => {
     created_at: new Date().toISOString()
   };
   inMemoryUsers.push(newUser);
+  await recordCustomerLogin(req, newUser, 'local', 'Đăng ký học viên');
 
   const token = jwt.sign({ id: newUser.id, username: newUser.username, email: newUser.email }, JWT_SECRET, { expiresIn: '30d' });
   return res.json({
@@ -218,6 +304,7 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  if (isConfiguredAdminEmail(req.body?.email)) return loginAdmin(req, res);
   const { email, password } = req.body;
   if (!email || !password) {
     return res.status(400).json({ success: false, message: 'Vui lòng nhập email và mật khẩu.' });
@@ -231,6 +318,8 @@ app.post('/api/auth/login', async (req, res) => {
       if (userRes.rows.length > 0) {
         const user = userRes.rows[0];
         if (user.password_hash && bcrypt.compareSync(password, user.password_hash)) {
+          if (user.status === 'banned') return rejectLockedAccount(res, user);
+          await recordCustomerLogin(req, user, 'local');
           const token = jwt.sign({ id: user.id, username: user.username, email: user.email, role: user.role, avatar_url: user.avatar_url || '' }, JWT_SECRET, { expiresIn: '30d' });
           return res.json({
             success: true,
@@ -247,12 +336,18 @@ app.post('/api/auth/login', async (req, res) => {
     }
   }
 
+  if (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER) {
+    return res.status(503).json({ success: false, message: 'Dịch vụ tài khoản đang tạm gián đoạn.' });
+  }
+
   // Fallback in-memory
   const user = inMemoryUsers.find(u => u.email.toLowerCase() === cleanEmail);
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  if (!user?.password_hash || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ success: false, message: 'Email hoặc mật khẩu không chính xác.' });
   }
 
+  if (user.status === 'banned') return rejectLockedAccount(res, user);
+  await recordCustomerLogin(req, user, 'local');
   const token = jwt.sign({ id: user.id, username: user.username, email: user.email, avatar_url: user.avatar_url || '' }, JWT_SECRET, { expiresIn: '30d' });
   return res.json({
     success: true,
@@ -262,132 +357,71 @@ app.post('/api/auth/login', async (req, res) => {
   });
 });
 
-// Helper to verify Google OAuth ID token directly with Google API
-function verifyGoogleCredential(idToken) {
-  return new Promise((resolve) => {
-    https.get(`https://oauth2.googleapis.com/tokeninfo?id_token=${idToken}`, (res) => {
-      let data = '';
-      res.on('data', (chunk) => (data += chunk));
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          if (json.email && json.email_verified) {
-            resolve({
-              email: json.email,
-              name: json.name || json.email.split('@')[0],
-              avatar: json.picture || ''
-            });
-          } else {
-            resolve(null);
-          }
-        } catch {
-          resolve(null);
-        }
-      });
-    }).on('error', () => resolve(null));
-  });
+const googleClientId = process.env.GOOGLE_CLIENT_ID ||
+  '748237463632-r05r0anh0lksjqmcn7uijb2i7cv3r7m6.apps.googleusercontent.com';
+const facebookAppId = process.env.FACEBOOK_APP_ID || '1293450782913049';
+
+async function fetchProviderJson(url, params, bearer) {
+  const endpoint = new URL(url);
+  endpoint.search = new URLSearchParams(params);
+  try {
+    const response = await fetch(endpoint, {
+      headers: bearer ? { Authorization: 'Bearer ' + bearer } : undefined,
+      signal: AbortSignal.timeout(5000),
+      redirect: 'error'
+    });
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
 }
 
-// Helper to verify Google OAuth Access Token with Google UserInfo API
-function verifyGoogleAccessToken(accessToken) {
-  return new Promise((resolve) => {
-    https.get(`https://www.googleapis.com/oauth2/v3/userinfo?access_token=${accessToken}`, (res) => {
-      let data = '';
-      res.on('data', (chunk) => (data += chunk));
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          if (json.email) {
-            resolve({
-              email: json.email,
-              name: json.name || json.email.split('@')[0],
-              avatar: json.picture || ''
-            });
-          } else {
-            resolve(null);
-          }
-        } catch {
-          resolve(null);
-        }
-      });
-    }).on('error', () => resolve(null));
-  });
+async function verifyGoogleIdentity(credential, accessToken) {
+  const tokenInfoUrl = 'https://oauth2.googleapis.com/tokeninfo';
+  const claims = await fetchProviderJson(tokenInfoUrl, credential ? { id_token: credential } : { access_token: accessToken });
+  if (claims?.aud !== googleClientId || (claims.azp && claims.azp !== googleClientId)) return null;
+  if (credential && !['accounts.google.com', 'https://accounts.google.com'].includes(claims.iss)) return null;
+  const profile = credential ? claims : await fetchProviderJson('https://www.googleapis.com/oauth2/v3/userinfo', {}, accessToken);
+  if (!profile?.sub || (claims.sub && claims.sub !== profile.sub) || typeof profile.email !== 'string' ||
+      ![true, 'true'].includes(profile.email_verified)) return null;
+  if (!profile.email.toLowerCase().endsWith('@gmail.com') && !claims.hd) return null;
+  return { email: profile.email, name: profile.name, avatar: profile.picture };
 }
 
-// Helper to verify Facebook Access Token directly with Facebook Graph API
-function verifyFacebookAccessToken(accessToken) {
-  return new Promise((resolve) => {
-    https.get(`https://graph.facebook.com/me?fields=id,name,picture.type(large)&access_token=${accessToken}`, (res) => {
-      let data = '';
-      res.on('data', (chunk) => (data += chunk));
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          if (json.id) {
-            resolve({
-              email: json.email || `fb_${json.id}@facebook.hyperjapan.vn`,
-              name: json.name || 'Học viên Facebook',
-              avatar: json.picture?.data?.url || ''
-            });
-          } else {
-            resolve(null);
-          }
-        } catch {
-          resolve(null);
-        }
-      });
-    }).on('error', () => resolve(null));
-  });
+async function verifyFacebookIdentity(accessToken) {
+  const appSecret = process.env.FACEBOOK_APP_SECRET;
+  if (!appSecret) return null;
+  const result = await fetchProviderJson('https://graph.facebook.com/v21.0/debug_token',
+    { input_token: accessToken }, facebookAppId + '|' + appSecret);
+  const token = result?.data;
+  if (!token?.is_valid || token.app_id !== facebookAppId || token.type !== 'USER' || !token.user_id) return null;
+  const profile = await fetchProviderJson('https://graph.facebook.com/v21.0/me',
+    { fields: 'id,name,picture.type(large)' }, accessToken);
+  if (profile?.id !== token.user_id) return null;
+  return { email: 'fb_' + profile.id + '@facebook.hyperjapan.vn', name: profile.name, avatar: profile.picture?.data?.url };
 }
 
 app.post('/api/auth/social-login', async (req, res) => {
-  const { provider, email, name, avatar, credential, accessToken } = req.body;
-  const safeProvider = (provider || 'Google').toLowerCase();
-
-  let verifiedEmail = email;
-  let verifiedName = name;
-  let verifiedAvatar = avatar;
-
-  // Real production token verification (BẮT BUỘC xác thực token thật, chặn tuyệt đối giả mạo)
-  let tokenVerified = false;
-  if (safeProvider === 'google') {
-    if (credential) {
-      const verifiedGoogle = await verifyGoogleCredential(credential);
-      if (verifiedGoogle && verifiedGoogle.email) {
-        verifiedEmail = verifiedGoogle.email;
-        verifiedName = verifiedGoogle.name;
-        verifiedAvatar = verifiedGoogle.avatar;
-        tokenVerified = true;
-      }
-    } else if (accessToken) {
-      const verifiedGoogle = await verifyGoogleAccessToken(accessToken);
-      if (verifiedGoogle && verifiedGoogle.email) {
-        verifiedEmail = verifiedGoogle.email;
-        verifiedName = verifiedGoogle.name;
-        verifiedAvatar = verifiedGoogle.avatar;
-        tokenVerified = true;
-      }
-    }
-  } else if (accessToken && safeProvider === 'facebook') {
-    const verifiedFb = await verifyFacebookAccessToken(accessToken);
-    if (verifiedFb && verifiedFb.email) {
-      verifiedEmail = verifiedFb.email;
-      verifiedName = verifiedFb.name;
-      verifiedAvatar = verifiedFb.avatar;
-      tokenVerified = true;
-    }
+  const { provider, credential, accessToken } = req.body || {};
+  const safeProvider = typeof provider === 'string' ? provider.toLowerCase() : '';
+  const validToken = value => typeof value === 'string' && value.length > 0 && value.length <= 8192;
+  let identity;
+  if (safeProvider === 'google' && (validToken(credential) || validToken(accessToken))) {
+    identity = await verifyGoogleIdentity(validToken(credential) ? credential : null, accessToken);
+  } else if (safeProvider === 'facebook' && validToken(accessToken)) {
+    identity = await verifyFacebookIdentity(accessToken);
   }
 
-  if (!tokenVerified) {
+  if (!identity || isConfiguredAdminEmail(identity.email)) {
     return res.status(401).json({
       success: false,
       message: 'Token xác thực ' + (provider || 'OAuth') + ' không hợp lệ hoặc đã hết hạn.'
     });
   }
 
-  const cleanEmail = (verifiedEmail || `${safeProvider}_user@hyperjapan.vn`).trim().toLowerCase();
-  const cleanUsername = verifiedName || `Học viên ${provider || 'Google'}`;
-  const cleanAvatar = verifiedAvatar || '';
+  const cleanEmail = identity.email.trim().toLowerCase();
+  const cleanUsername = identity.name || `Học viên ${provider || 'Google'}`;
+  const cleanAvatar = identity.avatar || '';
 
   if (db.pool && db.isDbConnected()) {
     try {
@@ -395,24 +429,31 @@ app.post('/api/auth/social-login', async (req, res) => {
       let user;
       if (checkRes.rows.length > 0) {
         const existing = checkRes.rows[0];
+        if (existing.status === 'banned') return rejectLockedAccount(res, existing);
         const updateRes = await db.pool.query(
           `UPDATE users 
            SET auth_provider = $1, 
                avatar_url = CASE WHEN $2 <> '' THEN $2 ELSE avatar_url END,
                username = CASE WHEN username IS NULL OR username = '' THEN $3 ELSE username END
            WHERE id = $4
-           RETURNING id, username, email, role, avatar_url`,
+           RETURNING id, username, email, role, avatar_url, status, lock_reason`,
           [safeProvider, cleanAvatar, cleanUsername, existing.id]
         );
         user = updateRes.rows[0];
       } else {
         const insertRes = await db.pool.query(
-          'INSERT INTO users (username, email, password_hash, auth_provider, role, avatar_url, created_at) VALUES ($1, $2, $3, $4, $5, $6, NOW()) RETURNING id, username, email, role, avatar_url',
-          [cleanUsername, cleanEmail, bcrypt.hashSync(Math.random().toString(), 8), safeProvider, 'user', cleanAvatar]
+          `INSERT INTO users (username, email, password_hash, auth_provider, role, avatar_url, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, NOW())
+           ON CONFLICT (email) DO UPDATE SET auth_provider = EXCLUDED.auth_provider,
+             avatar_url = COALESCE(NULLIF(EXCLUDED.avatar_url, ''), users.avatar_url)
+           RETURNING id, username, email, role, avatar_url, status, lock_reason`,
+          [cleanUsername, cleanEmail, await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10), safeProvider, 'user', cleanAvatar]
         );
         user = insertRes.rows[0];
       }
 
+      if (user.status === 'banned') return rejectLockedAccount(res, user);
+      await recordCustomerLogin(req, user, safeProvider);
       const token = jwt.sign({ id: user.id, username: user.username, email: user.email, role: user.role, avatar_url: user.avatar_url || '' }, JWT_SECRET, { expiresIn: '30d' });
       return res.json({
         success: true,
@@ -425,15 +466,21 @@ app.post('/api/auth/social-login', async (req, res) => {
     }
   }
 
+  if (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER) {
+    return res.status(503).json({ success: false, message: 'Dịch vụ tài khoản đang tạm gián đoạn.' });
+  }
+
   // Fallback in-memory
-  const mockUser = {
-    id: Date.now(),
-    username: cleanUsername,
-    email: cleanEmail,
-    role: 'user',
-    avatar_url: cleanAvatar
-  };
-  const token = jwt.sign(mockUser, JWT_SECRET, { expiresIn: '30d' });
+  let mockUser = inMemoryUsers.find(user => user.email === cleanEmail);
+  if (mockUser?.status === 'banned') return rejectLockedAccount(res, mockUser);
+  if (!mockUser) {
+    mockUser = { id: nextMemoryUserId++, username: cleanUsername, email: cleanEmail, role: 'user', created_at: new Date().toISOString() };
+    inMemoryUsers.push(mockUser);
+  }
+  mockUser.auth_provider = safeProvider;
+  if (cleanAvatar) mockUser.avatar_url = cleanAvatar;
+  await recordCustomerLogin(req, mockUser, safeProvider);
+  const token = jwt.sign(formatAuthUser(mockUser), JWT_SECRET, { expiresIn: '30d' });
   return res.json({
     success: true,
     message: `Đăng nhập qua ${provider || 'tài khoản'} thành công!`,
@@ -444,7 +491,7 @@ app.post('/api/auth/social-login', async (req, res) => {
 
 // Helper function to send real OTP verification email via nodemailer
 async function sendRealPasswordResetOtpEmail(toEmail, otpCode, username = 'Học viên') {
-  const smtpUser = process.env.EMAIL_USER || process.env.SMTP_USER || 'bahuy3373@gmail.com';
+  const smtpUser = process.env.EMAIL_USER || process.env.SMTP_USER;
   const smtpPass = process.env.EMAIL_PASS || process.env.SMTP_PASS;
 
   const htmlContent = `
@@ -506,7 +553,6 @@ async function sendRealPasswordResetOtpEmail(toEmail, otpCode, username = 'Học
 
     <div style="background: #f8fafc; padding: 20px 28px; text-align: center; font-size: 12px; color: #94a3b8; border-top: 1px solid #f1f5f9; line-height: 1.6;">
       <p style="margin: 0 0 4px 0;">
-        Hotline / Zalo: <strong style="color: #475569;">0345698251</strong> | Email hỗ trợ: <strong style="color: #475569;">thuatnguyen1204@gmail.com</strong>
       </p>
       <p style="margin: 0; font-size: 11px; color: #cbd5e1;">
         Đây là thư tự động gửi từ hệ thống học tập. Vui lòng không phản hồi trực tiếp vào địa chỉ gửi tự động này.
@@ -535,7 +581,6 @@ async function sendRealPasswordResetOtpEmail(toEmail, otpCode, username = 'Học
         subject: `[HYPER JLPT] Mã xác thực OTP đặt lại mật khẩu: ${otpCode}`,
         html: htmlContent
       });
-      console.log(`[Email OTP] Đã gửi mã OTP thực tế thành công tới: ${toEmail}`);
       return { success: true };
     } catch (err) {
       console.error(`[Email OTP Error] Không thể gửi thư qua Gmail SMTP:`, err.message);
@@ -549,12 +594,12 @@ async function sendRealPasswordResetOtpEmail(toEmail, otpCode, username = 'Học
 
 app.post('/api/auth/send-otp', async (req, res) => {
   const { email } = req.body;
-  if (!email || !email.trim()) {
+  if (typeof email !== 'string' || email.length > 254 || !email.trim()) {
     return res.status(400).json({ success: false, message: 'Vui lòng cung cấp địa chỉ email.' });
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
+  const otp = crypto.randomInt(100000, 1000000).toString();
 
   let userFound = false;
   let username = 'Học viên';
@@ -603,7 +648,7 @@ app.post('/api/auth/send-otp', async (req, res) => {
 
 app.post('/api/auth/reset-password-otp', async (req, res) => {
   const { email, otp, newPassword, confirmPassword } = req.body;
-  if (!email || !otp || !newPassword) {
+  if (typeof email !== 'string' || email.length > 254 || typeof otp !== 'string' || !/^\d{6}$/.test(otp.trim()) || !newPassword) {
     return res.status(400).json({ success: false, message: 'Vui lòng điền đầy đủ mã OTP và mật khẩu mới.' });
   }
 
@@ -616,23 +661,19 @@ app.post('/api/auth/reset-password-otp', async (req, res) => {
   }
 
   const cleanEmail = email.trim().toLowerCase();
-  const passwordHash = bcrypt.hashSync(newPassword, 10);
+  const passwordHash = await bcrypt.hash(newPassword, 10);
 
   if (db.pool && db.isDbConnected()) {
     try {
       const userRes = await db.pool.query(
-        'SELECT id FROM users WHERE LOWER(email) = $1 AND reset_token = $2 AND reset_token_expiry > NOW()',
-        [cleanEmail, otp.trim()]
+        'UPDATE users SET password_hash = $3, reset_token = NULL, reset_token_expiry = NULL WHERE LOWER(email) = $1 AND reset_token = $2 AND reset_token_expiry > NOW() RETURNING id',
+        [cleanEmail, otp.trim(), passwordHash]
       );
 
       if (userRes.rows.length === 0) {
         return res.status(400).json({ success: false, message: 'Mã OTP không chính xác hoặc đã hết hiệu lực.' });
       }
 
-      await db.pool.query(
-        'UPDATE users SET password_hash = $1, reset_token = NULL, reset_token_expiry = NULL WHERE id = $2',
-        [passwordHash, userRes.rows[0].id]
-      );
 
       return res.json({
         success: true,
@@ -662,7 +703,9 @@ app.get('/api/auth/me', async (req, res) => {
       }
     } catch (e) {
       console.error('Fetch me error:', e);
+      return res.status(503).json({ message: 'Chưa tải được hồ sơ tài khoản.' });
     }
+    return res.status(401).json({ message: 'Phiên đăng nhập đã hết hiệu lực.' });
   }
   res.json({ success: true, user: formatAuthUser(req.user) });
 });
@@ -689,27 +732,6 @@ app.put('/api/auth/profile', async function (req, res) {
 // ── 2. LESSONS & VOCABULARIES (Multi-Level N5-N1) ──
 app.get('/api/lessons', async (req, res) => {
   const level = (req.query.level || 'N5').toUpperCase();
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const lessonQuery = await db.pool.query(
-        `SELECT l.id, l.lesson_number, l.title, l.description, l.level,
-                COUNT(v.id)::int as vocab_count
-         FROM lessons l
-         LEFT JOIN vocabularies v ON v.lesson_number = l.lesson_number AND v.level = l.level
-         WHERE l.level = $1
-         GROUP BY l.id, l.lesson_number, l.title, l.description, l.level
-         ORDER BY l.lesson_number ASC`,
-        [level]
-      );
-
-      if (lessonQuery.rows.length > 0) {
-        return res.json(lessonQuery.rows);
-      }
-    } catch (err) {
-      console.error('Database lessons query error:', err);
-    }
-  }
 
   // Fallback in-memory
   let lessonList = (db.data.lessonList || []).filter(l => l.level === level);
@@ -739,25 +761,6 @@ app.get('/api/lessons/:id', async (req, res) => {
   const lNum = parseInt(req.params.id);
   const level = (req.query.level || 'N5').toUpperCase();
 
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const lRes = await db.pool.query(
-        `SELECT l.id, l.lesson_number, l.title, l.description, l.level,
-                COUNT(v.id)::int as vocab_count
-         FROM lessons l
-         LEFT JOIN vocabularies v ON v.lesson_number = l.lesson_number AND v.level = l.level
-         WHERE l.lesson_number = $1 AND l.level = $2
-         GROUP BY l.id, l.lesson_number, l.title, l.description, l.level`,
-        [lNum, level]
-      );
-      if (lRes.rows.length > 0) {
-        return res.json(lRes.rows[0]);
-      }
-    } catch (err) {
-      console.error('Database single lesson error:', err);
-    }
-  }
-
   const vocabs = (db.data.lessons || []).filter(v => v.lesson_number === lNum && (v.level || 'N5').toUpperCase() === level);
   const lessonObj = (db.data.lessonList || []).find(l => l.lesson_number === lNum && (l.level || 'N5').toUpperCase() === level);
 
@@ -775,46 +778,6 @@ app.get('/api/vocabularies', async (req, res) => {
   const { search, level } = req.query;
   const lesson = req.query.lesson || req.query.lesson_number;
   const upperLevel = level ? level.toUpperCase() : (lesson ? 'N5' : 'ALL');
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      let queryText = 'SELECT * FROM vocabularies WHERE 1=1';
-      const params = [];
-      if (upperLevel && upperLevel !== 'ALL') {
-        params.push(upperLevel);
-        queryText += ` AND level = $${params.length}`;
-      }
-
-      if (lesson) {
-        params.push(parseInt(lesson));
-        queryText += ` AND lesson_number = $${params.length}`;
-      }
-
-      if (search) {
-        params.push(`%${search.trim().toLowerCase()}%`);
-        queryText += ` AND (
-          LOWER(kanji) LIKE $${params.length} OR
-          LOWER(kana) LIKE $${params.length} OR
-          LOWER(clean_kana) LIKE $${params.length} OR
-          LOWER(vietnamese) LIKE $${params.length} OR
-          LOWER(clean_vietnamese) LIKE $${params.length} OR
-          LOWER(romaji) LIKE $${params.length}
-        )`;
-      }
-
-      queryText += ' ORDER BY lesson_number ASC, order_num ASC';
-      const result = await db.pool.query(queryText, params);
-
-      return res.json({
-        success: true,
-        total: result.rows.length,
-        level: upperLevel,
-        data: result.rows
-      });
-    } catch (err) {
-      console.error('Database vocabularies query error:', err);
-    }
-  }
 
   // Fallback in-memory
   let result = db.data.lessons || [];
@@ -867,120 +830,12 @@ app.get('/api/dictionary/search', async (req, res) => {
     return String(str || '')
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd')
-      .replace(/Đ/g, 'd')
+      .replace(/[đĐ]/g, 'd')
       .toLowerCase();
   };
-  const noAccentQ = stripVN(cleanQ);
-  const likePattern = `%${cleanQ}%`;
-  const noAccentLike = `%${noAccentQ}%`;
-  const startPattern = `${cleanQ}%`;
-  const VN_FROM = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
-  const VN_TO = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+  const plainQuery = stripVN(cleanQ);
+  const matchesVietnamese = value => stripVN(value).includes(plainQuery);
 
-  if (db.pool && db.isDbConnected()) {
-    try {
-      let vocabRows = [];
-      let kanjiRows = [];
-      let grammarRows = [];
-
-      // 1. Vocabularies Search across N5-N1 (có dấu & không dấu)
-      if (type === 'all' || type === 'vocab') {
-        let vSql = `
-          SELECT *,
-            CASE
-              WHEN LOWER(kanji) = $1 OR LOWER(clean_kana) = $1 OR LOWER(kana) = $1 OR LOWER(romaji) = $1 THEN 1
-              WHEN LOWER(kanji) LIKE $2 OR LOWER(clean_kana) LIKE $2 OR LOWER(kana) LIKE $2 OR LOWER(romaji) LIKE $2 THEN 2
-              WHEN LOWER(vietnamese) LIKE $2 OR LOWER(clean_vietnamese) LIKE $2 THEN 3
-              ELSE 4
-            END AS relevance
-          FROM vocabularies
-          WHERE (
-            LOWER(kanji) LIKE $3 OR
-            LOWER(kana) LIKE $3 OR
-            LOWER(clean_kana) LIKE $3 OR
-            LOWER(vietnamese) LIKE $3 OR
-            LOWER(clean_vietnamese) LIKE $3 OR
-            LOWER(romaji) LIKE $3 OR
-            TRANSLATE(LOWER(COALESCE(vietnamese, '')), '${VN_FROM}', '${VN_TO}') LIKE $4 OR
-            TRANSLATE(LOWER(COALESCE(clean_vietnamese, '')), '${VN_FROM}', '${VN_TO}') LIKE $4
-          )
-        `;
-        const vParams = [cleanQ, startPattern, likePattern, noAccentLike];
-        if (level !== 'ALL') {
-          vParams.push(level);
-          vSql += ` AND level = $${vParams.length}`;
-        }
-        vSql += ` ORDER BY relevance ASC, level ASC, lesson_number ASC, order_num ASC LIMIT ${limit}`;
-        const vRes = await db.pool.query(vSql, vParams);
-        vocabRows = vRes.rows;
-      }
-
-      // 2. Kanji Search across N5-N1 (Kanji, On, Kun, Hán Việt có dấu & không dấu, Nghĩa)
-      if (type === 'all' || type === 'kanji') {
-        let kSql = `
-          SELECT * FROM kanji
-          WHERE (
-            kanji LIKE $1 OR
-            LOWER(COALESCE(onyomi, '')) LIKE $1 OR
-            LOWER(COALESCE(kunyomi, '')) LIKE $1 OR
-            LOWER(COALESCE(han_viet, '')) LIKE $1 OR
-            LOWER(COALESCE(meaning, '')) LIKE $1 OR
-            TRANSLATE(LOWER(COALESCE(han_viet, '')), '${VN_FROM}', '${VN_TO}') LIKE $2 OR
-            TRANSLATE(LOWER(COALESCE(meaning, '')), '${VN_FROM}', '${VN_TO}') LIKE $2
-          )
-        `;
-        const kParams = [likePattern, noAccentLike];
-        if (level !== 'ALL') {
-          kParams.push(level);
-          kSql += ` AND level = $${kParams.length}`;
-        }
-        kSql += ` LIMIT 25`;
-        const kRes = await db.pool.query(kSql, kParams);
-        kanjiRows = kRes.rows;
-      }
-
-      // 3. Grammar Search across N5-N1
-      if (type === 'all' || type === 'grammar') {
-        let gSql = `
-          SELECT * FROM grammar_points
-          WHERE (
-            LOWER(COALESCE(title, '')) LIKE $1 OR
-            LOWER(COALESCE(structure, '')) LIKE $1 OR
-            LOWER(COALESCE(meaning, '')) LIKE $1 OR
-            TRANSLATE(LOWER(COALESCE(title, '')), '${VN_FROM}', '${VN_TO}') LIKE $2 OR
-            TRANSLATE(LOWER(COALESCE(meaning, '')), '${VN_FROM}', '${VN_TO}') LIKE $2
-          )
-        `;
-        const gParams = [likePattern, noAccentLike];
-        if (level !== 'ALL') {
-          gParams.push(level);
-          gSql += ` AND level = $${gParams.length}`;
-        }
-        gSql += ` LIMIT 20`;
-        const gRes = await db.pool.query(gSql, gParams);
-        grammarRows = gRes.rows;
-      }
-
-      return res.json({
-        success: true,
-        query,
-        counts: {
-          total: vocabRows.length + kanjiRows.length + grammarRows.length,
-          vocab: vocabRows.length,
-          kanji: kanjiRows.length,
-          grammar: grammarRows.length
-        },
-        vocabularies: vocabRows,
-        kanji: kanjiRows,
-        grammar: grammarRows
-      });
-    } catch (err) {
-      console.error('Database dictionary search error:', err);
-    }
-  }
-
-  // Fallback in-memory
   let vocabList = db.data.lessons || [];
   if (level !== 'ALL') {
     vocabList = vocabList.filter(v => (v.level || 'N5').toUpperCase() === level);
@@ -994,7 +849,7 @@ app.get('/api/dictionary/search', async (req, res) => {
     const vi = (v.vietnamese || '').toLowerCase();
     const cVi = (v.clean_vietnamese || '').toLowerCase();
 
-    const isMatch = k.includes(cleanQ) || kana.includes(cleanQ) || cKana.includes(cleanQ) || r.includes(cleanQ) || vi.includes(cleanQ) || cVi.includes(cleanQ);
+    const isMatch = k.includes(cleanQ) || kana.includes(cleanQ) || cKana.includes(cleanQ) || r.includes(cleanQ) || matchesVietnamese(vi) || matchesVietnamese(cVi);
     if (!isMatch) return null;
 
     let relevance = 4;
@@ -1011,10 +866,10 @@ app.get('/api/dictionary/search', async (req, res) => {
   }
   const matchedKanji = (type === 'all' || type === 'kanji') ? kanjiList.filter(k => 
     (k.kanji && k.kanji.includes(query)) ||
-    (k.han_viet && k.han_viet.toLowerCase().includes(cleanQ)) ||
+    (k.han_viet && matchesVietnamese(k.han_viet)) ||
     (k.onyomi && k.onyomi.toLowerCase().includes(cleanQ)) ||
     (k.kunyomi && k.kunyomi.toLowerCase().includes(cleanQ)) ||
-    (k.meaning && k.meaning.toLowerCase().includes(cleanQ))
+    (k.meaning && matchesVietnamese(k.meaning))
   ).slice(0, 20) : [];
 
   let grammarList = db.data.grammar || [];
@@ -1024,7 +879,7 @@ app.get('/api/dictionary/search', async (req, res) => {
   const matchedGrammar = (type === 'all' || type === 'grammar') ? grammarList.filter(g =>
     (g.title && g.title.toLowerCase().includes(cleanQ)) ||
     (g.structure && g.structure.toLowerCase().includes(cleanQ)) ||
-    (g.meaning && g.meaning.toLowerCase().includes(cleanQ))
+    (g.meaning && matchesVietnamese(g.meaning))
   ).slice(0, 20) : [];
 
   return res.json({
@@ -1043,33 +898,21 @@ app.get('/api/dictionary/search', async (req, res) => {
 });
 
 // ── 3. KANJI (Multi-Level N5-N1) ──
+const { indexKanjiExamples, getKanjiExamples } = require('./services/kanjiExamples');
+let kanjiExampleIndex;
+
+app.get('/api/kanji/:character/examples', (req, res) => {
+  const { character } = req.params;
+  const level = String(req.query.level || 'N5').toUpperCase();
+  const entry = db.data.kanji.find(item => item.kanji === character && item.level === level);
+  if (!entry) return res.status(404).json({ examples: [] });
+  kanjiExampleIndex ||= indexKanjiExamples(db.data.lessons);
+  res.json({ examples: getKanjiExamples(kanjiExampleIndex, character, level) });
+});
+
 app.get('/api/kanji', async (req, res) => {
   const { search, level = 'N5' } = req.query;
   const upperLevel = level.toUpperCase();
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      let queryText = 'SELECT * FROM kanji WHERE level = $1';
-      const params = [upperLevel];
-
-      if (search) {
-        params.push(`%${search.trim().toLowerCase()}%`);
-        queryText += ` AND (
-          kanji LIKE $${params.length} OR
-          LOWER(han_viet) LIKE $${params.length} OR
-          LOWER(meaning) LIKE $${params.length} OR
-          LOWER(onyomi) LIKE $${params.length} OR
-          LOWER(kunyomi) LIKE $${params.length}
-        )`;
-      }
-
-      queryText += ' ORDER BY id ASC';
-      const result = await db.pool.query(queryText, params);
-      return res.json(result.rows);
-    } catch (err) {
-      console.error('Database kanji query error:', err);
-    }
-  }
 
   let result = (db.data.kanji || []).filter(k => (k.level || 'N5').toUpperCase() === upperLevel);
   if (search) {
@@ -1090,30 +933,6 @@ app.get('/api/kanji', async (req, res) => {
 app.get('/api/grammar', async (req, res) => {
   const { lesson, level = 'N5' } = req.query;
   const upperLevel = level.toUpperCase();
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      let queryText = 'SELECT * FROM grammar_points WHERE level = $1';
-      const params = [upperLevel];
-
-      if (lesson) {
-        params.push(parseInt(lesson));
-        queryText += ` AND lesson_number = $${params.length}`;
-      }
-
-      queryText += ' ORDER BY lesson_number ASC, order_num ASC';
-      const result = await db.pool.query(queryText, params);
-
-      return res.json({
-        success: true,
-        total: result.rows.length,
-        level: upperLevel,
-        data: result.rows
-      });
-    } catch (err) {
-      console.error('Database grammar query error:', err);
-    }
-  }
 
   let list = (db.data.grammar || []).filter(g => (g.level || 'N5').toUpperCase() === upperLevel);
   if (lesson && lesson !== 'all') {
@@ -1201,30 +1020,8 @@ app.get('/api/quiz/generate', async (req, res) => {
   const numQuestions = Math.min(parseInt(count) || 10, 50);
   const upperLevel = level.toUpperCase();
 
-  let pool = [];
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      let qText = 'SELECT * FROM vocabularies WHERE level = $1';
-      const params = [upperLevel];
-      if (lesson !== 'all') {
-        params.push(parseInt(lesson));
-        qText += ' AND lesson_number = $2';
-      }
-      const r = await db.pool.query(qText, params);
-      pool = r.rows;
-    } catch (err) {
-      console.error('Database quiz pool error:', err);
-    }
-  }
-
-  if (pool.length === 0) {
-    pool = (db.data.lessons || []).filter(v => (v.level || 'N5').toUpperCase() === upperLevel);
-    if (lesson !== 'all') {
-      const lNum = parseInt(lesson);
-      pool = pool.filter(v => Number(v.lesson_number) === lNum);
-    }
-  }
+  let pool = db.data.lessons.filter(v => v.level === upperLevel &&
+    (lesson === 'all' || v.lesson_number === Number(lesson)));
 
   const fullLevelPool = (db.data.lessons || []).filter(v => (v.level || 'N5').toUpperCase() === upperLevel);
   if (pool.length < 4) {
@@ -1375,7 +1172,85 @@ function getLocalDateString(d) {
   }
 }
 
+// Strict Daily Goal Streak Evaluator: chỉ tăng chuỗi khi học đủ target_per_day, bỏ ngày sẽ mất chuỗi
+function computeGoalStreak(input, todayStr, yesterdayStr) {
+  const safe = (input && typeof input === "object") ? input : {};
+  const target = Math.max(1, Math.min(100, parseInt(safe.target_per_day, 10) || 10));
+  const dailyCounts = (safe.daily_study_counts && typeof safe.daily_study_counts === "object")
+    ? safe.daily_study_counts
+    : {};
+  const todayWords = parseInt(dailyCounts[todayStr], 10) || 0;
+  const yesterdayWords = parseInt(dailyCounts[yesterdayStr], 10) || 0;
+  const todayMet = todayWords >= target;
+  const yesterdayMet = yesterdayWords >= target;
+  const prevStreak = Math.max(0, parseInt(safe.current_streak, 10) || 0);
+
+  let prevCompleted = safe.last_completed_date ? String(safe.last_completed_date).slice(0, 10) : null;
+  if (!prevCompleted && safe.last_active_date) {
+    const cleanLast = String(safe.last_active_date).slice(0, 10);
+    const lastCount = parseInt(dailyCounts[cleanLast], 10) || 0;
+    if (lastCount >= target) {
+      prevCompleted = cleanLast;
+    } else if (cleanLast === yesterdayStr && prevStreak > 0 && Object.keys(dailyCounts).length === 0) {
+      prevCompleted = yesterdayStr;
+    }
+  }
+
+  let nextStreak = prevStreak;
+  let nextCompleted = prevCompleted;
+
+  if (todayMet) {
+    if (prevCompleted === todayStr) {
+      nextStreak = Math.max(1, prevStreak);
+      nextCompleted = todayStr;
+    } else if (prevCompleted === yesterdayStr) {
+      nextStreak = prevStreak + 1;
+      nextCompleted = todayStr;
+    } else if (yesterdayMet) {
+      nextStreak = Math.max(1, prevStreak) + 1;
+      nextCompleted = todayStr;
+    } else {
+      nextStreak = 1;
+      nextCompleted = todayStr;
+    }
+  } else {
+    if (prevCompleted === todayStr) {
+      if (yesterdayMet) {
+        nextStreak = Math.max(1, prevStreak - 1);
+        nextCompleted = yesterdayStr;
+      } else {
+        nextStreak = 0;
+        nextCompleted = null;
+      }
+    } else if (prevCompleted === yesterdayStr) {
+      nextStreak = prevStreak;
+      nextCompleted = yesterdayStr;
+    } else {
+      nextStreak = 0;
+      nextCompleted = null;
+    }
+  }
+
+  const nextLongest = Math.max(parseInt(safe.longest_streak, 10) || 0, nextStreak);
+  const streakIncreased = todayMet && prevCompleted !== todayStr && nextStreak > prevStreak;
+
+  return {
+    current_streak: nextStreak,
+    longest_streak: nextLongest,
+    today_words_count: todayWords,
+    target_per_day: target,
+    last_completed_date: nextCompleted,
+    last_active_date: nextCompleted,
+    target_met: todayMet,
+    streak_increased: streakIncreased,
+    prev_streak: prevStreak
+  };
+}
+
 app.get("/api/progress", async (req, res) => {
+  if (req.user?.id && db.pool && !db.isDbConnected()) {
+    return res.status(503).json({ success: false, message: 'Máy chủ chưa kết nối được dữ liệu tiến độ.' });
+  }
   if (req.user && req.user.id && db.pool && db.isDbConnected()) {
     try {
       const statsRes = await db.pool.query(
@@ -1442,25 +1317,18 @@ app.get("/api/progress", async (req, res) => {
         }
       }
 
-      const todayWords = mergedDailyCounts[todayStr] || 0;
-      let streak = userGam.current_streak || 0;
-      const lastDateStr = userGam.last_active_date_str;
-
-      if (!lastDateStr) {
-        streak = todayWords > 0 ? 1 : 0;
-      } else if (lastDateStr === todayStr) {
-        if (todayWords > 0 && streak === 0) streak = 1;
-      } else if (lastDateStr === yesterdayStr) {
-        // Keep streak from yesterday
-      } else {
-        // Broken streak
-        streak = todayWords > 0 ? 1 : 0;
-      }
+      const evaluated = computeGoalStreak({
+        current_streak: userGam.current_streak || 0,
+        longest_streak: userGam.longest_streak || 0,
+        target_per_day: userGam.target_per_day || 10,
+        daily_study_counts: mergedDailyCounts,
+        last_active_date: userGam.last_active_date_str
+      }, todayStr, yesterdayStr);
 
       return res.json({
         success: true,
         overall: {
-          total_vocabularies: 9584,
+          total_vocabularies: db.data.lessons.length,
           studied_vocabularies: studied,
           mastered_count: mastered,
           needs_review_count: needsReview,
@@ -1468,20 +1336,32 @@ app.get("/api/progress", async (req, res) => {
         },
         gamification: {
           total_xp: userGam.total_xp || 0,
-          current_streak: streak,
-          longest_streak: Math.max(userGam.longest_streak || 0, streak),
-          today_words_count: todayWords,
-          last_active_date: todayWords > 0 ? todayStr : lastDateStr,
+          current_streak: evaluated.current_streak,
+          longest_streak: evaluated.longest_streak,
+          today_words_count: evaluated.today_words_count,
+          last_active_date: evaluated.last_active_date,
+          last_completed_date: evaluated.last_completed_date,
           level_tier: userGam.level_tier || 'Tân Thủ N5',
           daily_study_counts: mergedDailyCounts,
-          target_per_day: userGam.target_per_day || 10
+          target_per_day: evaluated.target_per_day
         },
         progress: wordProgress
       });
     } catch (err) {
       console.error("Database progress stats error:", err);
+      return res.status(503).json({ success: false, message: "Tạm thời không tải được dữ liệu tiến độ." });
     }
   }
+
+  const todayStrMem = getLocalDateString(new Date());
+  const yesterdayStrMem = getLocalDateString(new Date(Date.now() - 86400000));
+  const evaluatedMem = computeGoalStreak(inMemoryGamification, todayStrMem, yesterdayStrMem);
+  inMemoryGamification.current_streak = evaluatedMem.current_streak;
+  inMemoryGamification.longest_streak = evaluatedMem.longest_streak;
+  inMemoryGamification.today_words_count = evaluatedMem.today_words_count;
+  inMemoryGamification.target_per_day = evaluatedMem.target_per_day;
+  inMemoryGamification.last_completed_date = evaluatedMem.last_completed_date;
+  inMemoryGamification.last_active_date = evaluatedMem.last_active_date;
 
   const studied = Object.keys(inMemoryProgress).length;
   const mastered = Object.values(inMemoryProgress).filter(function(p) { return p.status === "mastered"; }).length;
@@ -1502,91 +1382,109 @@ app.get("/api/progress", async (req, res) => {
 });
 
 app.post("/api/progress/tick", async (req, res) => {
-  const { vocabId, status, xp = 10 } = req.body;
-  const xpAmount = parseInt(xp, 10) || 10;
+  const { vocabId, status, xp = 10 } = req.body || {};
+  const xpAmount = Math.max(0, Math.min(100, Number.parseInt(xp, 10) || 10));
   const todayStr = getLocalDateString(new Date());
   const yesterdayStr = getLocalDateString(new Date(Date.now() - 86400000));
   const idNum = parseInt(vocabId, 10);
 
   if (req.user && req.user.id && db.pool && db.isDbConnected()) {
     try {
-      if (idNum && status) {
-        await db.pool.query(
-          "INSERT INTO user_progress (user_id, vocabulary_id, status, last_studied_at) " +
-          "VALUES ($1, $2, $3, NOW()) " +
-          "ON CONFLICT (user_id, vocabulary_id) " +
-          "DO UPDATE SET status = EXCLUDED.status, last_studied_at = NOW()",
-          [req.user.id, idNum, status]
+      const result = await withProgressTransaction(req.user.id, async client => {
+        if (idNum && status) {
+          await client.query(
+            "INSERT INTO user_progress (user_id, vocabulary_id, status, last_studied_at) " +
+            "VALUES ($1, $2, $3, NOW()) " +
+            "ON CONFLICT (user_id, vocabulary_id) " +
+            "DO UPDATE SET status = EXCLUDED.status, last_studied_at = NOW()",
+            [req.user.id, idNum, status]
+          );
+        }
+
+        // Fetch or insert gamification row
+        let gamRes = await client.query(
+          "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
+          "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
+          "       level_tier, daily_study_counts, target_per_day " +
+          "FROM user_gamification WHERE user_id = $1",
+          [req.user.id]
         );
-      }
+        let g = gamRes.rows[0];
+        const dailyCounts = (g && g.daily_study_counts && typeof g.daily_study_counts === "object")
+          ? Object.assign({}, g.daily_study_counts)
+          : {};
+        dailyCounts[todayStr] = (dailyCounts[todayStr] || 0) + 1;
+        const todayWords = dailyCounts[todayStr];
 
-      // Fetch or insert gamification row
-      let gamRes = await db.pool.query(
-        "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
-        "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
-        "       level_tier, daily_study_counts, target_per_day " +
-        "FROM user_gamification WHERE user_id = $1",
-        [req.user.id]
-      );
-      let g = gamRes.rows[0];
-      const dailyCounts = (g && g.daily_study_counts && typeof g.daily_study_counts === "object")
-        ? Object.assign({}, g.daily_study_counts)
-        : {};
-      dailyCounts[todayStr] = (dailyCounts[todayStr] || 0) + 1;
-      const todayWords = dailyCounts[todayStr];
+        let streakIncreased = false;
+        let prevStreakVal = 0;
 
-      if (!g) {
-        const init = await db.pool.query(
-          "INSERT INTO user_gamification (user_id, total_xp, current_streak, longest_streak, today_words_count, last_active_date, level_tier, daily_study_counts, target_per_day) " +
-          "VALUES ($1, $2, 1, 1, $3, CURRENT_DATE, 'Tân Thủ N5', $4::jsonb, 10) " +
-          "RETURNING total_xp, current_streak, longest_streak, today_words_count, TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, level_tier, daily_study_counts, target_per_day",
-          [req.user.id, xpAmount, todayWords, JSON.stringify(dailyCounts)]
-        );
-        g = init.rows[0];
-      } else {
-        const lastDateStr = g.last_active_date_str;
-        let newStreak = g.current_streak || 0;
-
-        if (!lastDateStr) {
-          newStreak = 1;
-        } else if (lastDateStr === todayStr) {
-          if (newStreak === 0) newStreak = 1;
-        } else if (lastDateStr === yesterdayStr) {
-          newStreak += 1;
+        if (!g) {
+          const evalInit = computeGoalStreak({
+            current_streak: 0,
+            longest_streak: 0,
+            target_per_day: 10,
+            daily_study_counts: dailyCounts,
+            last_active_date: null
+          }, todayStr, yesterdayStr);
+          streakIncreased = evalInit.streak_increased;
+          prevStreakVal = evalInit.prev_streak;
+          const initXp = xpAmount + (streakIncreased ? 25 : 0);
+          const init = await client.query(
+            "INSERT INTO user_gamification (user_id, total_xp, current_streak, longest_streak, today_words_count, last_active_date, level_tier, daily_study_counts, target_per_day) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, 'Tân Thủ N5', $7::jsonb, 10) " +
+            "RETURNING total_xp, current_streak, longest_streak, today_words_count, TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, level_tier, daily_study_counts, target_per_day",
+            [req.user.id, initXp, evalInit.current_streak, evalInit.longest_streak, todayWords, evalInit.last_completed_date, JSON.stringify(dailyCounts)]
+          );
+          g = init.rows[0];
         } else {
-          newStreak = 1;
+          const evalDb = computeGoalStreak({
+            current_streak: g.current_streak || 0,
+            longest_streak: g.longest_streak || 0,
+            target_per_day: g.target_per_day || 10,
+            daily_study_counts: dailyCounts,
+            last_active_date: g.last_active_date_str
+          }, todayStr, yesterdayStr);
+          streakIncreased = evalDb.streak_increased;
+          prevStreakVal = evalDb.prev_streak;
+          const newTotalXp = (g.total_xp || 0) + xpAmount + (streakIncreased ? 25 : 0);
+
+          const updatedGam = await client.query(
+            "UPDATE user_gamification " +
+            "SET total_xp = $1, current_streak = $2, longest_streak = $3, today_words_count = $4, " +
+            "    last_active_date = $5, daily_study_counts = $6::jsonb, updated_at = NOW() " +
+            "WHERE user_id = $7 " +
+            "RETURNING total_xp, current_streak, longest_streak, today_words_count, TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, level_tier, daily_study_counts, target_per_day",
+            [newTotalXp, evalDb.current_streak, evalDb.longest_streak, todayWords, evalDb.last_completed_date, JSON.stringify(dailyCounts), req.user.id]
+          );
+          g = updatedGam.rows[0];
         }
 
-        const newLongest = Math.max(g.longest_streak || 0, newStreak);
-        const newTotalXp = (g.total_xp || 0) + xpAmount;
-
-        const updatedGam = await db.pool.query(
-          "UPDATE user_gamification " +
-          "SET total_xp = $1, current_streak = $2, longest_streak = $3, today_words_count = $4, " +
-          "    last_active_date = CURRENT_DATE, daily_study_counts = $5::jsonb, updated_at = NOW() " +
-          "WHERE user_id = $6 " +
-          "RETURNING total_xp, current_streak, longest_streak, today_words_count, TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, level_tier, daily_study_counts, target_per_day",
-          [newTotalXp, newStreak, newLongest, todayWords, JSON.stringify(dailyCounts), req.user.id]
-        );
-        g = updatedGam.rows[0];
-      }
-
-      return res.json({
-        success: true,
-        gamification: {
-          total_xp: g.total_xp,
-          current_streak: g.current_streak,
-          longest_streak: g.longest_streak,
-          today_words_count: g.today_words_count,
-          last_active_date: g.last_active_date_str || todayStr,
-          level_tier: g.level_tier,
-          daily_study_counts: dailyCounts,
-          target_per_day: g.target_per_day || 10
-        }
+        return {
+          success: true,
+          streak_increased: streakIncreased,
+          prev_streak: prevStreakVal,
+          gamification: {
+            total_xp: g.total_xp,
+            current_streak: g.current_streak,
+            longest_streak: g.longest_streak,
+            today_words_count: g.today_words_count,
+            last_active_date: g.last_active_date_str || null,
+            last_completed_date: g.last_active_date_str || null,
+            level_tier: g.level_tier,
+            daily_study_counts: dailyCounts,
+            target_per_day: g.target_per_day || 10
+          }
+        };
       });
+      return res.json(result);
     } catch (err) {
       console.error("Database tick progress error:", err);
     }
+  }
+
+  if (process.env.NODE_ENV === 'production' && req.user?.id) {
+    return res.status(503).json({ success: false, message: 'Chưa lưu được tiến độ. Vui lòng thử lại.' });
   }
 
   if (vocabId) {
@@ -1596,52 +1494,82 @@ app.post("/api/progress/tick", async (req, res) => {
     };
   }
 
-  inMemoryGamification.total_xp = (inMemoryGamification.total_xp || 0) + xpAmount;
   inMemoryGamification.daily_study_counts = inMemoryGamification.daily_study_counts || {};
   inMemoryGamification.daily_study_counts[todayStr] = (inMemoryGamification.daily_study_counts[todayStr] || 0) + 1;
-  inMemoryGamification.today_words_count = inMemoryGamification.daily_study_counts[todayStr];
-
-  if (!inMemoryGamification.last_active_date) {
-    inMemoryGamification.current_streak = 1;
-  } else if (inMemoryGamification.last_active_date === todayStr) {
-    if (inMemoryGamification.current_streak === 0) inMemoryGamification.current_streak = 1;
-  } else if (inMemoryGamification.last_active_date === yesterdayStr) {
-    inMemoryGamification.current_streak += 1;
-  } else {
-    inMemoryGamification.current_streak = 1;
-  }
-  inMemoryGamification.longest_streak = Math.max(inMemoryGamification.longest_streak || 0, inMemoryGamification.current_streak);
-  inMemoryGamification.last_active_date = todayStr;
-  inMemoryGamification.target_per_day = inMemoryGamification.target_per_day || 10;
+  const evalMemTick = computeGoalStreak(inMemoryGamification, todayStr, yesterdayStr);
+  inMemoryGamification.total_xp = (inMemoryGamification.total_xp || 0) + xpAmount + (evalMemTick.streak_increased ? 25 : 0);
+  inMemoryGamification.today_words_count = evalMemTick.today_words_count;
+  inMemoryGamification.current_streak = evalMemTick.current_streak;
+  inMemoryGamification.longest_streak = evalMemTick.longest_streak;
+  inMemoryGamification.last_completed_date = evalMemTick.last_completed_date;
+  inMemoryGamification.last_active_date = evalMemTick.last_active_date;
+  inMemoryGamification.target_per_day = evalMemTick.target_per_day;
 
   res.json({
     success: true,
+    streak_increased: evalMemTick.streak_increased,
+    prev_streak: evalMemTick.prev_streak,
     gamification: inMemoryGamification
   });
 });
 
 // Target Per Day Update API
 app.post("/api/progress/target", async function (req, res) {
-  const target = Math.max(1, Math.min(100, parseInt(req.body.target, 10) || 10));
+  const target = Math.max(1, Math.min(100, parseInt(req.body?.target, 10) || 10));
+  const todayStr = getLocalDateString(new Date());
+  const yesterdayStr = getLocalDateString(new Date(Date.now() - 86400000));
   if (req.user && req.user.id && db.pool && db.isDbConnected()) {
     try {
-      await db.pool.query(
-        "INSERT INTO user_gamification (user_id, target_per_day, updated_at) " +
-        "VALUES ($1, $2, NOW()) " +
-        "ON CONFLICT (user_id) DO UPDATE SET target_per_day = EXCLUDED.target_per_day, updated_at = NOW()",
-        [req.user.id, target]
-      );
+      const result = await withProgressTransaction(req.user.id, async client => {
+        const gamRes = await client.query(
+          "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
+          "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
+          "       daily_study_counts, target_per_day " +
+          "FROM user_gamification WHERE user_id = $1",
+          [req.user.id]
+        );
+        const row = gamRes.rows[0] || {};
+        const evalT = computeGoalStreak({
+          current_streak: row.current_streak || 0,
+          longest_streak: row.longest_streak || 0,
+          target_per_day: target,
+          daily_study_counts: row.daily_study_counts || {},
+          last_active_date: row.last_active_date_str || null
+        }, todayStr, yesterdayStr);
+        await client.query(
+          "INSERT INTO user_gamification (user_id, target_per_day, current_streak, longest_streak, last_active_date, updated_at) " +
+          "VALUES ($1, $2, $3, $4, $5, NOW()) " +
+          "ON CONFLICT (user_id) DO UPDATE SET target_per_day = EXCLUDED.target_per_day, current_streak = EXCLUDED.current_streak, longest_streak = EXCLUDED.longest_streak, last_active_date = EXCLUDED.last_active_date, updated_at = NOW()",
+          [req.user.id, target, evalT.current_streak, evalT.longest_streak, evalT.last_completed_date]
+        );
+        return { success: true, target_per_day: target, gamification: { ...row, ...evalT, target_per_day: target } };
+      });
+      return res.json(result);
     } catch (err) {
       console.error("Update target error:", err);
     }
   }
+  if (process.env.NODE_ENV === 'production' && req.user?.id) {
+    return res.status(503).json({ success: false, message: 'Chưa lưu được mục tiêu học.' });
+  }
   inMemoryGamification.target_per_day = target;
-  res.json({ success: true, target_per_day: target });
+  const evalMemT = computeGoalStreak(inMemoryGamification, todayStr, yesterdayStr);
+  inMemoryGamification.current_streak = evalMemT.current_streak;
+  inMemoryGamification.longest_streak = evalMemT.longest_streak;
+  inMemoryGamification.last_completed_date = evalMemT.last_completed_date;
+  inMemoryGamification.last_active_date = evalMemT.last_active_date;
+  res.json({ success: true, target_per_day: target, gamification: inMemoryGamification });
 });
 
 // Full Multi-Device Bidirectional Progress Synchronization API
 app.post("/api/progress/sync", async (req, res) => {
-  const { progress = {}, gamification = {} } = req.body;
+  const { progress = {}, gamification = {} } = req.body || {};
+  if (!progress || typeof progress !== 'object' || Array.isArray(progress) || !gamification || typeof gamification !== 'object' || Array.isArray(gamification)) {
+    return res.status(400).json({ success: false, message: 'Tiến độ không đúng định dạng.' });
+  }
+  if (process.env.NODE_ENV === 'production' && req.user?.id && !db.isDbConnected()) {
+    return res.status(503).json({ success: false, message: 'Chưa đồng bộ được tiến độ. Vui lòng thử lại.' });
+  }
   if (!req.user || !req.user.id || !db.pool || !db.isDbConnected()) {
     return res.json({
       success: true,
@@ -1654,994 +1582,696 @@ app.post("/api/progress/sync", async (req, res) => {
   const todayStr = getLocalDateString(new Date());
 
   try {
-    const entries = Object.entries(progress);
-    for (let i = 0; i < entries.length; i++) {
-      const [vId, p] = entries[i];
-      const idNum = parseInt(vId, 10);
-      if (!idNum || !p || !p.status) continue;
-      try {
-        await db.pool.query(
-          "INSERT INTO user_progress (user_id, vocabulary_id, status, last_studied_at) " +
-          "VALUES ($1, $2, $3, COALESCE($4::timestamp, NOW())) " +
-          "ON CONFLICT (user_id, vocabulary_id) " +
-          "DO UPDATE SET " +
-          "  status = EXCLUDED.status, " +
-          "  last_studied_at = GREATEST(user_progress.last_studied_at, EXCLUDED.last_studied_at)",
-          [req.user.id, idNum, p.status, p.updated_at || null]
-        );
-      } catch (wordErr) {
-        // Individual word safe continue
+    const result = await withProgressTransaction(req.user.id, async client => {
+      await mergeVocabularyProgress(client, req.user.id, progress);
+
+      const clientXp = parseInt(gamification.total_xp, 10) || 0;
+      const clientStreak = parseInt(gamification.current_streak, 10) || 0;
+      const clientLongest = parseInt(gamification.longest_streak, 10) || 0;
+      const clientDailyCounts = (gamification.daily_study_counts && typeof gamification.daily_study_counts === "object")
+        ? gamification.daily_study_counts
+        : {};
+
+      // Get current cloud gamification
+      const currentGamRes = await client.query(
+        "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
+        "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
+        "       daily_study_counts, level_tier, target_per_day " +
+        "FROM user_gamification WHERE user_id = $1",
+        [req.user.id]
+      );
+
+      let existingGam = currentGamRes.rows[0];
+      const serverDailyCounts = (existingGam && existingGam.daily_study_counts && typeof existingGam.daily_study_counts === "object")
+        ? existingGam.daily_study_counts
+        : {};
+
+      // Merge daily counts
+      const mergedDailyCounts = Object.assign({}, serverDailyCounts);
+      for (const [d, count] of Object.entries(clientDailyCounts)) {
+        mergedDailyCounts[d] = Math.max(mergedDailyCounts[d] || 0, parseInt(count, 10) || 0);
       }
-    }
+      const todayWords = mergedDailyCounts[todayStr] || 0;
 
-    const clientXp = parseInt(gamification.total_xp, 10) || 0;
-    const clientStreak = parseInt(gamification.current_streak, 10) || 0;
-    const clientLongest = parseInt(gamification.longest_streak, 10) || 0;
-    const clientDailyCounts = (gamification.daily_study_counts && typeof gamification.daily_study_counts === "object")
-      ? gamification.daily_study_counts
-      : {};
+      const mergedXp = Math.max(existingGam ? (existingGam.total_xp || 0) : 0, clientXp);
+      const mergedStreak = Math.max(existingGam ? (existingGam.current_streak || 0) : 0, clientStreak);
+      const mergedLongest = Math.max(existingGam ? (existingGam.longest_streak || 0) : 0, clientLongest, mergedStreak);
 
-    // Get current cloud gamification
-    const currentGamRes = await db.pool.query(
-      "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
-      "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
-      "       daily_study_counts, level_tier, target_per_day " +
-      "FROM user_gamification WHERE user_id = $1",
-      [req.user.id]
-    );
+      const clientTarget = Math.max(1, Math.min(100, parseInt(gamification.target_per_day, 10) || (existingGam && existingGam.target_per_day) || 10));
+      const yesterdayStrSync = getLocalDateString(new Date(Date.now() - 86400000));
+      const evalSync = computeGoalStreak({
+        current_streak: mergedStreak,
+        longest_streak: mergedLongest,
+        target_per_day: clientTarget,
+        daily_study_counts: mergedDailyCounts,
+        last_completed_date: gamification.last_completed_date || (existingGam && existingGam.last_active_date_str) || null,
+        last_active_date: (existingGam && existingGam.last_active_date_str) || gamification.last_active_date || null
+      }, todayStr, yesterdayStrSync);
 
-    let existingGam = currentGamRes.rows[0];
-    const serverDailyCounts = (existingGam && existingGam.daily_study_counts && typeof existingGam.daily_study_counts === "object")
-      ? existingGam.daily_study_counts
-      : {};
+      await client.query(
+        "INSERT INTO user_gamification (user_id, total_xp, current_streak, longest_streak, today_words_count, last_active_date, level_tier, daily_study_counts, target_per_day) " +
+        "VALUES ($1, $2, $3, $4, $5, $6, 'Tân Thủ N5', $7::jsonb, $8) " +
+        "ON CONFLICT (user_id) " +
+        "DO UPDATE SET " +
+        "  total_xp = GREATEST(user_gamification.total_xp, EXCLUDED.total_xp), " +
+        "  current_streak = EXCLUDED.current_streak, " +
+        "  longest_streak = GREATEST(user_gamification.longest_streak, EXCLUDED.longest_streak), " +
+        "  today_words_count = EXCLUDED.today_words_count, " +
+        "  daily_study_counts = EXCLUDED.daily_study_counts, " +
+        "  target_per_day = EXCLUDED.target_per_day, " +
+        "  last_active_date = EXCLUDED.last_active_date, " +
+        "  updated_at = NOW()",
+        [req.user.id, mergedXp, evalSync.current_streak, evalSync.longest_streak, todayWords, evalSync.last_completed_date, JSON.stringify(mergedDailyCounts), clientTarget]
+      );
 
-    // Merge daily counts
-    const mergedDailyCounts = Object.assign({}, serverDailyCounts);
-    for (const [d, count] of Object.entries(clientDailyCounts)) {
-      mergedDailyCounts[d] = Math.max(mergedDailyCounts[d] || 0, parseInt(count, 10) || 0);
-    }
-    const todayWords = mergedDailyCounts[todayStr] || 0;
+      // Retrieve final authoritative state
+      const progRes = await client.query(
+        'SELECT vocabulary_id, status, TO_CHAR(last_studied_at, \'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\') as last_studied_at ' +
+        "FROM user_progress WHERE user_id = $1",
+        [req.user.id]
+      );
+      const unifiedProgress = {};
+      for (let i = 0; i < progRes.rows.length; i++) {
+        const r = progRes.rows[i];
+        unifiedProgress[r.vocabulary_id] = { status: r.status, updated_at: r.last_studied_at };
+      }
 
-    const mergedXp = Math.max(existingGam ? (existingGam.total_xp || 0) : 0, clientXp);
-    const mergedStreak = Math.max(existingGam ? (existingGam.current_streak || 0) : 0, clientStreak);
-    const mergedLongest = Math.max(existingGam ? (existingGam.longest_streak || 0) : 0, clientLongest, mergedStreak);
+      const gamRes = await client.query(
+        "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
+        "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
+        "       level_tier, daily_study_counts, target_per_day " +
+        "FROM user_gamification WHERE user_id = $1",
+        [req.user.id]
+      );
+      const g = gamRes.rows[0] || {};
 
-    const clientTarget = Math.max(1, Math.min(100, parseInt(gamification.target_per_day, 10) || (existingGam && existingGam.target_per_day) || 10));
-    await db.pool.query(
-      "INSERT INTO user_gamification (user_id, total_xp, current_streak, longest_streak, today_words_count, last_active_date, level_tier, daily_study_counts, target_per_day) " +
-      "VALUES ($1, $2, $3, $4, $5, CURRENT_DATE, 'Tân Thủ N5', $6::jsonb, $7) " +
-      "ON CONFLICT (user_id) " +
-      "DO UPDATE SET " +
-      "  total_xp = GREATEST(user_gamification.total_xp, EXCLUDED.total_xp), " +
-      "  current_streak = GREATEST(user_gamification.current_streak, EXCLUDED.current_streak), " +
-      "  longest_streak = GREATEST(user_gamification.longest_streak, EXCLUDED.longest_streak), " +
-      "  today_words_count = EXCLUDED.today_words_count, " +
-      "  daily_study_counts = EXCLUDED.daily_study_counts, " +
-      "  target_per_day = EXCLUDED.target_per_day, " +
-      "  last_active_date = CASE WHEN EXCLUDED.today_words_count > 0 THEN CURRENT_DATE ELSE user_gamification.last_active_date END, " +
-      "  updated_at = NOW()",
-      [req.user.id, mergedXp, mergedStreak, mergedLongest, todayWords, JSON.stringify(mergedDailyCounts), clientTarget]
-    );
+      const statsRes = await client.query(
+        "SELECT " +
+        "  COUNT(*) as total_studied, " +
+        "  COUNT(*) FILTER (WHERE status = 'mastered') as mastered, " +
+        "  COUNT(*) FILTER (WHERE status = 'needs_review') as needs_review " +
+        "FROM user_progress WHERE user_id = $1",
+        [req.user.id]
+      );
+      const stRow = statsRes.rows[0];
 
-    // Retrieve final authoritative state
-    const progRes = await db.pool.query(
-      'SELECT vocabulary_id, status, TO_CHAR(last_studied_at, \'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\') as last_studied_at ' +
-      "FROM user_progress WHERE user_id = $1",
-      [req.user.id]
-    );
-    const unifiedProgress = {};
-    for (let i = 0; i < progRes.rows.length; i++) {
-      const r = progRes.rows[i];
-      unifiedProgress[r.vocabulary_id] = { status: r.status, updated_at: r.last_studied_at };
-    }
-
-    const gamRes = await db.pool.query(
-      "SELECT total_xp, current_streak, longest_streak, today_words_count, " +
-      "       TO_CHAR(last_active_date, 'YYYY-MM-DD') as last_active_date_str, " +
-      "       level_tier, daily_study_counts, target_per_day " +
-      "FROM user_gamification WHERE user_id = $1",
-      [req.user.id]
-    );
-    const g = gamRes.rows[0] || {};
-
-    const statsRes = await db.pool.query(
-      "SELECT " +
-      "  COUNT(*) as total_studied, " +
-      "  COUNT(*) FILTER (WHERE status = 'mastered') as mastered, " +
-      "  COUNT(*) FILTER (WHERE status = 'needs_review') as needs_review " +
-      "FROM user_progress WHERE user_id = $1",
-      [req.user.id]
-    );
-    const stRow = statsRes.rows[0];
-
-    return res.json({
-      success: true,
-      message: "Đồng bộ tiến độ đám mây thành công",
-      overall: {
-        total_vocabularies: 9584,
-        studied_vocabularies: parseInt(stRow.total_studied, 10) || 0,
-        mastered_count: parseInt(stRow.mastered, 10) || 0,
-        needs_review_count: parseInt(stRow.needs_review, 10) || 0,
-        accuracy_rate: stRow.total_studied > 0 ? Math.round((stRow.mastered / stRow.total_studied) * 100) : 0
-      },
-      gamification: {
-        total_xp: g.total_xp || 0,
-        current_streak: g.current_streak || 0,
-        longest_streak: g.longest_streak || 0,
-        today_words_count: g.today_words_count || 0,
-        last_active_date: g.last_active_date_str || todayStr,
-        level_tier: g.level_tier || "Tân Thủ N5",
-        daily_study_counts: g.daily_study_counts || mergedDailyCounts,
-        target_per_day: g.target_per_day || 10
-      },
-      progress: unifiedProgress
+      return {
+        success: true,
+        message: "Đồng bộ tiến độ đám mây thành công",
+        overall: {
+          total_vocabularies: db.data.lessons.length,
+          studied_vocabularies: parseInt(stRow.total_studied, 10) || 0,
+          mastered_count: parseInt(stRow.mastered, 10) || 0,
+          needs_review_count: parseInt(stRow.needs_review, 10) || 0,
+          accuracy_rate: stRow.total_studied > 0 ? Math.round((stRow.mastered / stRow.total_studied) * 100) : 0
+        },
+        gamification: {
+          total_xp: g.total_xp || 0,
+          current_streak: g.current_streak || 0,
+          longest_streak: g.longest_streak || 0,
+          today_words_count: g.today_words_count || 0,
+          last_active_date: g.last_active_date_str || todayStr,
+          level_tier: g.level_tier || "Tân Thủ N5",
+          daily_study_counts: g.daily_study_counts || mergedDailyCounts,
+          target_per_day: g.target_per_day || 10
+        },
+        progress: unifiedProgress
+      };
     });
+    return res.json(result);
   } catch (err) {
     console.error("Sync progress db error:", err);
     return res.status(500).json({ success: false, message: "Lỗi đồng bộ đám mây" });
   }
 });
-// ── 8. AI ASSISTANT ENDPOINT ──
-app.post('/api/ai/query', async (req, res) => {
-  try {
-    const { action, prompt, context, userProgress, username } = req.body;
-    const response = await generateAiResponse({
-      action,
-      prompt,
-      context,
-      userProgress,
-      username: req.user?.username || username || 'Học viên'
-    });
-    res.json(response);
-  } catch (err) {
-    console.error('AI query route error:', err);
-    res.json({
-      success: true,
-      data: {
-        title: 'AI Sensei: Hướng Dẫn Học Tập',
-        reply: 'Chào bạn! AI Sensei luôn đồng hành cùng bạn trên chặng đường chinh phục JLPT. Hãy tiếp tục luyện tập đều đặn mỗi ngày nhé!',
-        explanation: 'Chào bạn! AI Sensei luôn đồng hành cùng bạn trên chặng đường chinh phục JLPT. Hãy tiếp tục luyện tập đều đặn mỗi ngày nhé!',
-        nuance: 'Học tiếng Nhật hiệu quả nhất là kết hợp lặp lại ngắt quãng (SRS) và luyện phát âm chuẩn Tokyo!',
-        aiGenerated: false
-      }
-    });
-  }
-});
+// ── 8. SERVER-AUTHORITATIVE SUBSCRIPTION, AI QUOTA & SEPAY VIETQR BILLING ──
+const inMemoryBillingOrders = [];
+const inMemorySubscriptions = {};
+const processedSepayTxIds = new Set();
+const couponOverrides = Object.create(null);
+const planOverrides = Object.create(null);
+const billingStorageConfigured = process.env.NODE_ENV !== 'production' || Boolean(process.env.BILLING_SNAPSHOT_PATH?.trim());
+const billingSnapshotPath = process.env.BILLING_SNAPSHOT_PATH?.trim() || path.join(__dirname, 'runtime', 'billing.json');
 
-// ── 9. FORUM, NEWS & REAL-TIME REVIEWS ──
-const { masterArticles, crawlFreshArticles } = require('./forumArticlesData');
-const { runSilentBackgroundNewsIngestion } = require('./services/realNewsService');
-let forumArticles = [...masterArticles];
+function billingSnapshot() {
+  return { orders: inMemoryBillingOrders, subscriptions: inMemorySubscriptions, transactions: [...processedSepayTxIds], couponOverrides, planOverrides };
+}
 
-// Background Real News Crawler: Tự động thu thập tin tức thật từ NHK, The Japan Times, báo chí Nhật
-// Chạy hoàn toàn ngầm trong hệ thống và phân tích từ vựng, ngữ pháp bằng AI
-setTimeout(() => {
-  runSilentBackgroundNewsIngestion(forumArticles);
-}, 3000);
-
-setInterval(() => {
-  runSilentBackgroundNewsIngestion(forumArticles);
-}, 20 * 60 * 1000);
-
-// Ensure PostgreSQL forum tables and initial genuine comments
-async function syncForumDatabase() {
-  if (!db.pool || !db.isDbConnected()) return;
-  try {
-    await db.pool.query(`
-      CREATE TABLE IF NOT EXISTS forum_comments (
-        id SERIAL PRIMARY KEY,
-        article_id INT NOT NULL,
-        author VARCHAR(255) NOT NULL,
-        rating INT DEFAULT 5,
-        content TEXT NOT NULL,
-        likes INT DEFAULT 0,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-      CREATE INDEX IF NOT EXISTS idx_forum_comments_article_id ON forum_comments (article_id);
-
-      CREATE TABLE IF NOT EXISTS forum_reviews (
-        id SERIAL PRIMARY KEY,
-        author VARCHAR(255) NOT NULL,
-        center_name VARCHAR(255) NOT NULL,
-        rating INT DEFAULT 5,
-        content TEXT NOT NULL,
-        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
-      );
-    `);
-
-    const countRes = await db.pool.query('SELECT COUNT(*)::int as count FROM forum_comments');
-    if (countRes.rows[0].count === 0) {
-      for (const art of masterArticles) {
-        if (art.comments && Array.isArray(art.comments)) {
-          for (const c of art.comments) {
-            await db.pool.query(
-              'INSERT INTO forum_comments (article_id, author, author_name, rating, content, likes, created_at) VALUES ($1, $2, $2, $3, $4, $5, NOW() - (random() * interval \'4 days\'))',
-              [art.id, c.author || 'Bạn đọc', c.rating || 5, c.content || '', Math.floor(Math.random() * 8)]
-            );
-          }
-        }
-      }
-      console.log('[Forum DB] Initial genuine reader comments seeded to PostgreSQL.');
-    }
-  } catch (err) {
-    console.error('[Forum DB Sync Error]', err.message);
+function restoreBillingSnapshot(snapshot) {
+  if (!Array.isArray(snapshot.orders) || !Array.isArray(snapshot.transactions) || !snapshot.subscriptions ||
+      Array.isArray(snapshot.subscriptions) || typeof snapshot.subscriptions !== 'object') throw Error('Invalid billing snapshot');
+  inMemoryBillingOrders.splice(0, inMemoryBillingOrders.length, ...snapshot.orders);
+  for (const key of Object.keys(inMemorySubscriptions)) delete inMemorySubscriptions[key];
+  Object.assign(inMemorySubscriptions, snapshot.subscriptions);
+  processedSepayTxIds.clear();
+  snapshot.transactions.forEach(id => processedSepayTxIds.add(id));
+  for (const key of Object.keys(couponOverrides)) delete couponOverrides[key];
+  Object.assign(couponOverrides, snapshot.couponOverrides || {});
+  for (const id of Object.keys(planOverrides)) delete planOverrides[id];
+  for (const [id, plan] of Object.entries(DEFAULT_BILLING_PLANS)) {
+    if (snapshot.planOverrides?.[id]) planOverrides[id] = snapshot.planOverrides[id];
+    BILLING_PLANS[id] = { ...plan, ...planOverrides[id] };
   }
 }
-setTimeout(syncForumDatabase, 2000);
 
-const japaneseCenters = [
-  // Đà Nẵng
-  {
-    id: 1,
-    name: 'Trung tâm Nhật ngữ Đông Du Đà Nẵng',
-    city: 'Đà Nẵng',
-    rating: 4.9,
-    reviewsCount: 312,
-    address: '130 Nguyễn Chí Thanh, Phường Hải Châu 1, Quận Hải Châu, TP. Đà Nẵng',
-    phone: '0236 3843 782',
-    website: 'https://dongdudanang.edu.vn',
-    strengths: ['Phương pháp dạy Kanji chiết tự đỉnh cao', 'Luyện thi JLPT N5 đến N2', 'Giảng viên lâu năm tâm huyết'],
-    tuitionRange: '1.800.000đ - 3.500.000đ / khóa',
-    badge: 'Top 1 Đào tạo Kanji',
-    description: 'Chi nhánh chính thức của hệ thống Đông Du danh tiếng tại miền Trung. Nổi bật với phương pháp giảng dạy Kanji bài bản và rèn luyện tác phong kỷ luật chuẩn Nhật.'
-  },
-  {
-    id: 2,
-    name: 'Trung tâm Nhật ngữ Sakura Đà Nẵng',
-    city: 'Đà Nẵng',
-    rating: 4.8,
-    reviewsCount: 245,
-    address: '125 Hoàng Diệu, Phường Phước Ninh, Quận Hải Châu, TP. Đà Nẵng',
-    phone: '0236 3562 155',
-    website: 'https://sakuradanang.edu.vn',
-    strengths: ['100% giáo viên bản xứ đứng lớp giao tiếp', 'Cơ sở vật chất chuẩn phong cách Nhật', 'CLB giao lưu văn hóa hàng tuần'],
-    tuitionRange: '2.400.000đ - 4.500.000đ / khóa',
-    badge: 'Giao tiếp Bản xứ',
-    description: 'Địa chỉ hàng đầu tại Đà Nẵng cho các bạn muốn rèn luyện phản xạ giao tiếp tự nhiên và tìm hiểu sâu sắc về văn hóa trà đạo, thư pháp Nhật Bản.'
-  },
-  {
-    id: 3,
-    name: 'Jellyfish Education Đà Nẵng',
-    city: 'Đà Nẵng',
-    rating: 4.8,
-    reviewsCount: 180,
-    address: 'Tầng 3, Tòa nhà Fhome, 16 Lý Thường Kiệt, Quận Hải Châu, TP. Đà Nẵng',
-    phone: '096 110 6466',
-    website: 'https://jellyfish.edu.vn',
-    strengths: ['Tỉ lệ đỗ visa du học 99%', 'Đào tạo tiếng Nhật Tokutei Ginou', 'Kết nối việc làm doanh nghiệp Nhật'],
-    tuitionRange: '2.200.000đ - 4.200.000đ / khóa',
-    badge: 'Chuyên Gia Du Học',
-    description: 'Trực thuộc tập đoàn Jellyfish Nhật Bản, chuyên đào tạo tiếng Nhật mục tiêu du học và cung ứng nhân lực kỹ sư chất lượng cao sang Nhật làm việc.'
-  },
-  {
-    id: 4,
-    name: 'Trung tâm Nhật ngữ EIKOH Đà Nẵng',
-    city: 'Đà Nẵng',
-    rating: 4.7,
-    reviewsCount: 142,
-    address: 'Phan Châu Trinh, Quận Hải Châu, TP. Đà Nẵng',
-    phone: '0236 3822 411',
-    website: 'https://eikohvietnam.com',
-    strengths: ['Quy mô lớp nhỏ 10-15 bạn', 'Cam kết đầu ra JLPT rõ ràng', 'Giáo trình chuẩn quốc tế'],
-    tuitionRange: '1.900.000đ - 3.600.000đ / khóa',
-    badge: 'Lớp Học Tiêu Chuẩn',
-    description: 'Thừa hưởng phương pháp sư phạm tiên tiến từ Eikoh Nhật Bản, chú trọng kèm cặp từng học viên để nắm chắc nền tảng từ vựng và ngữ pháp.'
-  },
 
-  // Hà Nội
-  {
-    id: 5,
-    name: 'Trung tâm Giao lưu Văn hóa Nhật Bản (Japan Foundation)',
-    city: 'Hà Nội',
-    rating: 5.0,
-    reviewsCount: 620,
-    address: '27 Quang Trung, Quận Hoàn Kiếm, TP. Hà Nội',
-    phone: '024 3944 7419',
-    website: 'https://jpf.org.vn',
-    strengths: ['Cơ quan chính phủ Nhật Bản', 'Thư viện tiếng Nhật lớn nhất VN', 'Tổ chức các kỳ thi Marugoto & JF'],
-    tuitionRange: 'Khóa học theo quỹ hỗ trợ (Ưu đãi)',
-    badge: 'Viện Văn Hóa Quốc Gia',
-    description: 'Địa chỉ vàng uy tín số 1 tại Việt Nam. Không chỉ đào tạo giáo trình chuẩn Marugoto mà còn là trung tâm tổ chức các sự kiện văn hóa, chiếu phim và hòa nhạc Nhật Bản.'
-  },
-  {
-    id: 6,
-    name: 'Trung tâm Nhật ngữ Dũng Mori Hà Nội',
-    city: 'Hà Nội',
-    rating: 4.9,
-    reviewsCount: 890,
-    address: 'Số 15, Ngõ 91, Nguyễn Chí Thanh, Quận Đống Đa, TP. Hà Nội',
-    phone: '0969 868 820',
-    website: 'https://dungmori.com',
-    strengths: ['Hệ thống bài giảng video triệu views', 'Luyện thi JLPT N5 đến N1 cấp tốc', 'Cộng đồng học viên đông nhất cả nước'],
-    tuitionRange: '1.600.000đ - 3.800.000đ / khóa',
-    badge: 'Thương Hiệu Triệu View',
-    description: 'Nổi tiếng với phong cách giảng dạy truyền cảm hứng, dễ nhớ, mẹo làm đề thi JLPT thực chiến và đội ngũ giáo viên trẻ trung đầy nhiệt huyết.'
-  },
-  {
-    id: 7,
-    name: 'Riki Nihongo Hà Nội',
-    city: 'Hà Nội',
-    rating: 4.9,
-    reviewsCount: 780,
-    address: 'Số 8 Trần Đăng Ninh, Dịch Vọng, Quận Cầu Giấy, TP. Hà Nội',
-    phone: '1900 633 692',
-    website: 'https://riki.edu.vn',
-    strengths: ['Bảo hành đỗ JLPT 100%', 'App học tập tích hợp hiện đại', 'Cơ sở vật chất hiện đại trẻ trung'],
-    tuitionRange: '2.100.000đ - 4.600.000đ / khóa',
-    badge: 'Cam Kết Đầu Ra',
-    description: 'Thương hiệu luyện thi JLPT hàng đầu tại miền Bắc với triết lý học không áp lực, kích thích não bộ ghi nhớ bằng hình ảnh và trò chơi tương tác.'
-  },
-  {
-    id: 8,
-    name: 'Trung tâm Tiếng Nhật Núi Trúc - Sugi Ryotaro',
-    city: 'Hà Nội',
-    rating: 4.8,
-    reviewsCount: 410,
-    address: 'Số 15 ngõ Núi Trúc, Phố Kim Mã, Quận Ba Đình, TP. Hà Nội',
-    phone: '024 3846 0341',
-    website: 'https://nuitruc.edu.vn',
-    strengths: ['Trung tâm lâu đời nhất Hà Nội (từ 1992)', 'Học phí trợ giá phù hợp sinh viên', 'Hội đồng cựu lưu học sinh uy tín'],
-    tuitionRange: '1.200.000đ - 2.800.000đ / khóa',
-    badge: 'Truyền Thống Hơn 30 Năm',
-    description: 'Thành lập từ năm 1992 dưới sự bảo trợ của Đại sứ thiện chí Sugi Ryotaro. Nơi đào tạo nền tảng ngữ pháp kinh điển và có mức học phí cực kỳ thân thiện với học sinh, sinh viên.'
-  },
-  {
-    id: 9,
-    name: 'Nhật ngữ Mina Hà Nội',
-    city: 'Hà Nội',
-    rating: 4.8,
-    reviewsCount: 230,
-    address: 'Số 8, ngõ 84, Chùa Láng, Quận Đống Đa, TP. Hà Nội',
-    phone: '024 3775 7264',
-    website: 'https://mina.edu.vn',
-    strengths: ['Chuyên sâu Minna no Nihongo 50 bài', 'Kèm cặp 1 kèm 1 sửa phát âm', 'Không gian học ấm cúng'],
-    tuitionRange: '1.500.000đ - 3.200.000đ / khóa',
-    badge: 'Chuyên Sâu Minna',
-    description: 'Tọa lạc gần các trường đại học lớn tại Chùa Láng, Mina chuyên về các khóa học nền tảng N5-N4 với phương pháp giảng dạy ân cần, tỉ mỉ.'
-  },
-
-  // Quảng Nam
-  {
-    id: 10,
-    name: 'Trung tâm Nhật ngữ Sakura Tam Kỳ',
-    city: 'Quảng Nam',
-    rating: 4.8,
-    reviewsCount: 165,
-    address: 'Đường Phan Bội Châu, Phường Tân Thạnh, TP. Tam Kỳ, Tỉnh Quảng Nam',
-    phone: '0235 3812 556',
-    website: 'https://sakuratamky.edu.vn',
-    strengths: ['Trung tâm Nhật ngữ lớn nhất Tam Kỳ', 'Hợp tác việc làm KCN Chu Lai & Tam Thăng', 'Luyện thi JLPT N5, N4'],
-    tuitionRange: '1.400.000đ - 2.800.000đ / khóa',
-    badge: 'Uy Tín Tam Kỳ',
-    description: 'Địa chỉ đào tạo tiếng Nhật uy tín hàng đầu tại thủ phủ Tam Kỳ, hỗ trợ thanh niên và công nhân các khu công nghiệp học tiếng Nhật để nâng cao thu nhập.'
-  },
-  {
-    id: 11,
-    name: 'Trung tâm Nhật ngữ & Hợp tác Quốc tế Hội An',
-    city: 'Quảng Nam',
-    rating: 4.9,
-    reviewsCount: 198,
-    address: 'Đường Trần Hưng Đạo, Phường Cẩm Phô, TP. Hội An, Tỉnh Quảng Nam',
-    phone: '0235 3910 888',
-    website: 'https://hoian-japan.org',
-    strengths: ['Giao lưu văn hóa phố cổ Hội An - Nhật Bản', 'Tiếng Nhật du lịch & dịch vụ khách sạn', 'Giáo viên tình nguyện viên JICA'],
-    tuitionRange: '1.500.000đ - 3.000.000đ / khóa',
-    badge: 'Văn Hóa Phố Cổ',
-    description: 'Nằm tại thành phố di sản có mối giao hảo hữu nghị hơn 400 năm với Nhật Bản. Chuyên sâu tiếng Nhật ngành du lịch, nhà hàng, khách sạn và hướng dẫn viên.'
-  },
-  {
-    id: 12,
-    name: 'Viện Đào tạo Ngôn ngữ & Hợp tác Nhật Bản - ĐH Đông Á Quảng Nam',
-    city: 'Quảng Nam',
-    rating: 4.7,
-    reviewsCount: 135,
-    address: 'Khu đô thị Điện Nam - Điện Ngọc, Thị xã Điện Bàn, Tỉnh Quảng Nam',
-    phone: '0235 3947 777',
-    website: 'https://donga.edu.vn/quangnam',
-    strengths: ['Chương trình thực tập Internship hưởng lương tại Nhật', 'Cơ sở hiện đại chuẩn đại học', 'Đảm bảo 100% đầu ra việc làm'],
-    tuitionRange: 'Theo tín chỉ đại học & Khóa ngắn hạn',
-    badge: 'Liên Kết Đại Học',
-    description: 'Cầu nối chiến lược đưa sinh viên tỉnh Quảng Nam sang Nhật thực tập và làm việc tại các tập đoàn điều dưỡng, ô tô, tự động hóa hàng đầu Nhật Bản.'
-  },
-
-  // TP. Hồ Chí Minh
-  {
-    id: 13,
-    name: 'Trường Nhật ngữ Đông Du TP. Hồ Chí Minh',
-    city: 'TP. Hồ Chí Minh',
-    rating: 4.9,
-    reviewsCount: 1150,
-    address: '43D/9 Hồ Văn Huê, Phường 9, Quận Phú Nhuận, TP.HCM',
-    phone: '028 3845 3783',
-    website: 'https://dongdu.edu.vn',
-    strengths: ['Cái nôi của phong trào Đông Du thời hiện đại', 'Bộ giáo trình Hán tự độc quyền nổi tiếng', 'Luyện thi JLPT N5 đến N1'],
-    tuitionRange: '1.900.000đ - 4.200.000đ / khóa',
-    badge: 'Huyền Thoại Đông Du',
-    description: 'Trường Nhật ngữ danh tiếng và có quy mô đào tạo lớn nhất phía Nam. Phương pháp Hán tự chiết tự của Đông Du đã đào tạo ra hàng chục nghìn thủ khoa JLPT và du học sinh ưu tú.'
-  },
-  {
-    id: 14,
-    name: 'Trường Nhật ngữ Sakura Sài Gòn (Lê Thánh Tôn)',
-    city: 'TP. Hồ Chí Minh',
-    rating: 4.9,
-    reviewsCount: 860,
-    address: '228 Lê Thánh Tôn, Phường Bến Thành, Quận 1, TP.HCM',
-    phone: '028 3822 3230',
-    website: 'https://sakura-vn.com',
-    strengths: ['Trung tâm Nhật ngữ đầu tiên tại TP.HCM (từ 1989)', '100% giáo viên người Nhật trực tiếp đứng lớp', 'Môi trường đắm chìm tiếng Nhật'],
-    tuitionRange: '2.800.000đ - 5.500.000đ / khóa',
-    badge: 'Lâu Đời Nhất Sài Gòn (1989)',
-    description: 'Tọa lạc ngay trung tâm Quận 1, Sakura là sự lựa chọn số 1 cho người đi làm và doanh nhân muốn giao tiếp lưu loát với phát âm chuẩn Tokyo tuyệt đối.'
-  },
-  {
-    id: 15,
-    name: 'Trung tâm Hợp tác Nguồn nhân lực VJCC TP.HCM',
-    city: 'TP. Hồ Chí Minh',
-    rating: 4.8,
-    reviewsCount: 490,
-    address: 'Trường ĐH Ngoại Thương CS2, Số 15 Đường D5, Phường 25, Quận Bình Thạnh, TP.HCM',
-    phone: '028 3512 3420',
-    website: 'https://vjcc.org.vn',
-    strengths: ['Dự án JICA chính phủ Nhật Bản', 'Chuyên sâu tiếng Nhật Thương Mại & BJT', 'Đào tạo quản lý phong cách Keieijuku'],
-    tuitionRange: '2.500.000đ - 5.000.000đ / khóa',
-    badge: 'Tiếng Nhật Doanh Nghiệp',
-    description: 'Viện đào tạo trực thuộc hợp tác giữa Bộ Giáo dục Đào tạo Việt Nam và JICA. Chuyên giảng dạy tiếng Nhật kinh doanh, viết email thương mại và văn hóa công sở Nhật Bản.'
-  },
-  {
-    id: 16,
-    name: 'Riki Nihongo Sài Gòn',
-    city: 'TP. Hồ Chí Minh',
-    rating: 4.8,
-    reviewsCount: 650,
-    address: '137 Điện Biên Phủ, Phường 15, Quận Bình Thạnh, TP.HCM',
-    phone: '1900 633 692',
-    website: 'https://riki.edu.vn',
-    strengths: ['Luyện thi JLPT cam kết đầu ra', 'Cơ sở hiện đại tại Bình Thạnh và Quận 10', 'Học kết hợp app online thông minh'],
-    tuitionRange: '2.100.000đ - 4.600.000đ / khóa',
-    badge: 'Cam Kết Điểm Số',
-    description: 'Chi nhánh Sài Gòn thu hút đông đảo sinh viên các trường đại học nhờ phương pháp học dễ nhớ, tương tác cao và chính sách bảo hành học lại miễn phí nếu thi trượt.'
-  },
-
-  // Các tỉnh khác
-  {
-    id: 17,
-    name: 'Trung tâm Nhật ngữ Kokoro Hải Phòng',
-    city: 'Các tỉnh khác',
-    rating: 4.8,
-    reviewsCount: 210,
-    address: 'Lê Hồng Phong, Quận Ngô Quyền, TP. Hải Phòng',
-    phone: '0225 3822 555',
-    website: 'https://kokorohaiphong.edu.vn',
-    strengths: ['Đào tạo nhân sự KCN Tràng Duệ & Đình Vũ', 'Luyện thi JLPT N5-N3', 'Học viên được giới thiệu việc làm ngay'],
-    tuitionRange: '1.600.000đ - 3.200.000đ / khóa',
-    badge: 'Uy Tín Hải Phòng',
-    description: 'Đơn vị đào tạo tiếng Nhật hàng đầu đất Cảng, đối tác cung ứng nhân lực cho các nhà máy và công ty Nhật Bản tại các khu công nghiệp lớn.'
-  },
-  {
-    id: 18,
-    name: 'Trung tâm Nhật ngữ Eikoh Mekong Cần Thơ',
-    city: 'Các tỉnh khác',
-    rating: 4.8,
-    reviewsCount: 175,
-    address: 'Đường 30/4, Phường Xuân Khánh, Quận Ninh Kiều, TP. Cần Thơ',
-    phone: '0292 3838 999',
-    website: 'https://eikohmekong.edu.vn',
-    strengths: ['Trung tâm chuẩn Nhật lớn nhất miền Tây', 'Luyện thi JLPT & Tư vấn du học', 'Đội ngũ giáo viên trẻ nhiệt tình'],
-    tuitionRange: '1.500.000đ - 3.000.000đ / khóa',
-    badge: 'Số 1 Miền Tây',
-    description: 'Cung cấp cơ hội học tiếng Nhật tiêu chuẩn cao cho học sinh, sinh viên vùng Đồng bằng Sông Cửu Long với chi phí hợp lý.'
-  },
-  {
-    id: 19,
-    name: 'Trung tâm Nhật ngữ Đại học Ngoại ngữ Huế',
-    city: 'Các tỉnh khác',
-    rating: 4.9,
-    reviewsCount: 320,
-    address: '57 Nguyễn Khoa Chiêm, Phường An Cựu, TP. Huế, Thừa Thiên Huế',
-    phone: '0234 3830 722',
-    website: 'https://hucfl.edu.vn',
-    strengths: ['Hội đồng tổ chức kỳ thi JLPT tại miền Trung', 'Giảng viên khoa Ngôn ngữ & Văn hóa Nhật Bản', 'Đào tạo học thuật bài bản'],
-    tuitionRange: '1.200.000đ - 2.600.000đ / khóa',
-    badge: 'Điểm Thi JLPT Miền Trung',
-    description: 'Cơ sở đào tạo học thuật chính quy hàng đầu Cố đô Huế, đồng thời là địa điểm tổ chức kỳ thi JLPT quốc tế thường niên thu hút hàng nghìn thí sinh miền Trung.'
-  },
-  {
-    id: 20,
-    name: 'Trung tâm Nhật ngữ Bình Dương (Thủ Dầu Một)',
-    city: 'Các tỉnh khác',
-    rating: 4.7,
-    reviewsCount: 195,
-    address: 'Đại lộ Bình Dương, Phường Hiệp Thành, TP. Thủ Dầu Một, Bình Dương',
-    phone: '0274 3848 111',
-    website: 'https://nhatngubinhduong.edu.vn',
-    strengths: ['Chuyên sâu tiếng Nhật kỹ thuật & nhà máy VSIP', 'Lớp học ca tối cho người đi làm', 'Luyện phỏng vấn tăng lương'],
-    tuitionRange: '1.700.000đ - 3.400.000đ / khóa',
-    badge: 'Chuyên Sâu KCN VSIP',
-    description: 'Tập trung đào tạo tiếng Nhật ứng dụng cho kỹ sư, chuyên viên và công nhân làm việc trong các khu công nghiệp VSIP 1, VSIP 2 tại Bình Dương.'
-  }
-];
-
-// General Course / Center Reviews List
-const generalReviews = [
-  {
-    id: 1,
-    author: 'Nguyễn Thanh Tùng',
-    centerName: 'Khoá Học N5 Phản Xạ Toàn Diện - HYPER',
-    rating: 5,
-    content: 'Giao diện webapp đẹp nhất trong các trang học tiếng Nhật mình từng dùng. Tính năng AI Sensei giải thích siêu dễ hiểu và sát thực tế, Flashcard 3D tự đọc âm thanh nghe rất đã tai.',
-    createdAt: 'Hôm nay lúc 11:30',
-    verified: true
-  },
-  {
-    id: 2,
-    author: 'Phạm Thuỳ Dương',
-    centerName: 'Trung Tâm Nhật Ngữ Đông Du & Tự Học Online',
-    rating: 5,
-    content: 'Mình kết hợp học ngữ pháp ở trung tâm và luyện từ vựng hàng ngày trên web này. Điểm thi thử N5 tăng từ 85 lên 165 điểm! Rất khuyến khích các bạn mới học nên thử.',
-    createdAt: 'Hôm qua lúc 18:45',
-    verified: true
-  },
-  {
-    id: 3,
-    author: 'Võ Hoàng Nam',
-    centerName: 'Khóa Luyện Nghe Choukai Minna 25 Bài',
-    rating: 5,
-    content: 'Trang luyện nghe 25 bài đầy đủ từng câu thoại, có điều chỉnh tốc độ 0.75x đến 1.25x và transcript chi tiết giúp mình không còn sợ bài nghe JLPT nữa.',
-    createdAt: '2 ngày trước',
-    verified: true
-  }
-];
-
-// 9.1 Get all articles with pagination & sorting (Báo Mới / VnExpress style)
-app.get('/api/forum/articles', (req, res) => {
-  const { category, search, page = 1, limit = 12, sort = 'newest' } = req.query;
-  let list = forumArticles;
-
-  if (category && category !== 'all' && category !== 'sitemap_explorer' && category !== 'centers') {
-    list = list.filter(a => a.category.toLowerCase() === category.toLowerCase());
-  }
-
-  if (search) {
-    const q = search.toLowerCase().trim();
-    list = list.filter(a =>
-      a.title.toLowerCase().includes(q) ||
-      a.summary.toLowerCase().includes(q) ||
-      (a.tags && a.tags.some(t => t.toLowerCase().includes(q)))
-    );
-  }
-
-  if (sort === 'hot') {
-    list = [...list].sort((a, b) => (b.isHot ? 1 : 0) - (a.isHot ? 1 : 0));
-  } else if (sort === 'views') {
-    list = [...list].sort((a, b) => b.views - a.views);
-  }
-
-  const pageNum = Math.max(1, parseInt(page) || 1);
-  const pageSize = Math.min(100, Math.max(1, parseInt(limit) || 12));
-  const total = list.length;
-  const totalPages = Math.ceil(total / pageSize);
-  const pagedList = list.slice((pageNum - 1) * pageSize, pageNum * pageSize);
-
-  res.json({
-    success: true,
-    total,
-    page: pageNum,
-    limit: pageSize,
-    totalPages,
-    data: req.query.all === 'true' ? list : pagedList
-  });
-});
-
-// 9.1.1 Continuous Auto-crawling Ingestion API (Triggered by user or schedule)
-app.post('/api/forum/crawl', (req, res) => {
+function persistBillingChange(change) {
+  if (!billingStorageConfigured) return false;
+  const before = JSON.parse(JSON.stringify(billingSnapshot()));
+  const tempPath = billingSnapshotPath + '.tmp';
   try {
-    const count = Math.min(10, Math.max(1, parseInt(req.body.count) || 3));
-    const fresh = crawlFreshArticles(count);
-    forumArticles.unshift(...fresh);
-    res.json({
-      success: true,
-      message: 'Hệ thống đã tự động tìm kiếm và bổ sung ' + fresh.length + ' bài viết mới từ nguồn báo chí chính thống',
-      addedCount: fresh.length,
-      totalArticles: forumArticles.length,
-      data: fresh
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Lỗi cào tin tức: ' + err.message });
+    change();
+    fs.mkdirSync(path.dirname(billingSnapshotPath), { recursive: true });
+    fs.writeFileSync(tempPath, JSON.stringify(billingSnapshot()), { mode: 0o600 });
+    fs.renameSync(tempPath, billingSnapshotPath);
+    return true;
+  } catch (error) {
+    restoreBillingSnapshot(before);
+    console.error('[Billing storage]', error.code || error.name);
+    return false;
   }
-});
-
-// 9.1.2 Get News Summary & Live Status
-app.get('/api/forum/status', (req, res) => {
-  res.json({
-    success: true,
-    totalArticles: forumArticles.length,
-    activeSources: 15,
-    lastUpdated: new Date().toLocaleTimeString('vi-VN'),
-    categories: ['Kỳ thi JLPT', 'Trung tâm Nhật ngữ', 'Chính sách Visa', 'Du học & Học bổng', 'Phương pháp học', 'Văn hóa Nhật']
-  });
-});
+}
 
 
-// 9.2 Get single article by ID (with Real PostgreSQL Comments & Live Rating)
-app.get('/api/forum/articles/:id', async (req, res) => {
-  const articleId = parseInt(req.params.id);
-  const article = forumArticles.find(a => a.id === articleId);
+const DEFAULT_BILLING_PLANS = {
+  free: { id: 'free', name: 'Miễn phí', price: 0, durationDays: null, aiAnalysisWeekly: 3, aiChatWeekly: 15, jlptLimit: 2 },
+  plus_29k: { id: 'plus_29k', name: 'Cơ bản', price: 29000, durationDays: 30, aiAnalysisWeekly: 30, aiChatWeekly: 70, jlptLimit: 5 },
+  pro_59k: { id: 'pro_59k', name: 'Pro', price: 59000, durationDays: 30, aiAnalysisWeekly: 80, aiChatWeekly: 135, jlptLimit: 999 },
+  yearly: { id: 'yearly', name: 'Pro Năm', price: 499000, durationDays: 365, aiAnalysisWeekly: 80, aiChatWeekly: 135, jlptLimit: 999 },
+  lifetime: { id: 'lifetime', name: 'Vĩnh viễn', price: 1190000, durationDays: null, aiAnalysisWeekly: 160, aiChatWeekly: 260, jlptLimit: 999 }
+};
+const BILLING_PLANS = { ...DEFAULT_BILLING_PLANS };
+try {
+  restoreBillingSnapshot(JSON.parse(fs.readFileSync(billingSnapshotPath, 'utf8')));
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error;
+}
 
-  if (!article) {
-    return res.status(404).json({ success: false, message: 'Không tìm thấy bài viết' });
+
+// Cấu hình mã giảm giá tập trung phía server — bắt buộc có ngày hết hạn, KHÔNG có mã miễn phí 100%
+const BILLING_COUPONS = {
+  HYPER10: { code: 'HYPER10', percent: 10, expiresAt: '2026-12-31T23:59:59+07:00', label: 'Giảm 10% chào mừng học viên HYPER' },
+  JLPT20: { code: 'JLPT20', percent: 20, expiresAt: '2026-12-31T23:59:59+07:00', label: 'Giảm 20% mùa luyện thi JLPT' },
+  SINHVIEN30: { code: 'SINHVIEN30', percent: 30, expiresAt: '2026-12-31T23:59:59+07:00', label: 'Ưu đãi 30% dành cho Học sinh & Sinh viên' },
+  NEWYEAR25: { code: 'NEWYEAR25', percent: 25, expiresAt: '2026-12-25T23:59:59+07:00', label: 'Ưu đãi 25% đặc biệt cuối năm' }
+};
+
+function getServerWeekKey() {
+  const now = new Date(Date.now() + 7 * 3600000);
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+  return d.getUTCFullYear() + '-W' + String(weekNo).padStart(2, '0');
+}
+
+function getCallerUserKey(req) {
+  if (req.user && (req.user.id || req.user.email)) {
+    return 'u:' + String(req.user.id || req.user.email).toLowerCase();
   }
+  const ip = req.ip || 'guest';
+  return 'ip:' + ip;
+}
 
-  // Increment views
-  article.views += 1;
+function getAiQuotaIdentity(req, res, userKey) {
+  return userKey.startsWith('u:') ? userKey : guestQuotaKeys(req, res);
+}
 
-  let dbComments = [];
-  let avgRating = 5.0;
-  let totalRatings = 0;
-
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const cRes = await db.pool.query(
-        `SELECT id, article_id, author, rating, content, likes,
-                TO_CHAR(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt",
-                created_at
-         FROM forum_comments
-         WHERE article_id = $1
-         ORDER BY id DESC`,
-        [articleId]
-      );
-      dbComments = cRes.rows;
-
-      const rRes = await db.pool.query(
-        `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float as avg_rating,
-                COUNT(*)::int as total_ratings
-         FROM forum_comments
-         WHERE article_id = $1`,
-        [articleId]
-      );
-      if (rRes.rows.length > 0) {
-        avgRating = rRes.rows[0].avg_rating || 5.0;
-        totalRatings = rRes.rows[0].total_ratings || 0;
-      }
-    } catch (err) {
-      console.error('[DB Forum Comments Error]', err.message);
-    }
+function getActiveServerSubscription(userKey) {
+  if (!userKey || !userKey.startsWith('u:')) {
+    return { planId: 'free', activatedAt: null, expiresAt: null, orderCode: null };
   }
-
-  const finalComments = dbComments.length > 0 ? dbComments : (article.comments || []);
-  const finalRating = totalRatings > 0 ? avgRating : (article.rating || 5.0);
-  const finalTotalRatings = totalRatings > 0 ? totalRatings : finalComments.length;
-
-  res.json({
-    success: true,
-    data: {
-      ...article,
-      comments: finalComments,
-      rating: finalRating,
-      avgRating: finalRating,
-      totalRatings: finalTotalRatings,
-      totalComments: finalComments.length,
-      realDbPersisted: true
-    }
-  });
-});
-
-// 9.3 Add comment to article (Persisted directly to PostgreSQL in Real-time)
-app.post('/api/forum/articles/:id/comments', async (req, res) => {
-  const articleId = parseInt(req.params.id);
-  const article = forumArticles.find(a => a.id === articleId);
-
-  if (!article) {
-    return res.status(404).json({ success: false, message: 'Không tìm thấy bài viết' });
+  const sub = inMemorySubscriptions[userKey];
+  if (!sub || !BILLING_PLANS[sub.planId]) {
+    return { planId: 'free', activatedAt: null, expiresAt: null, orderCode: null };
   }
-
-  const { author, content, rating = 5 } = req.body;
-  if (!content || !content.trim()) {
-    return res.status(400).json({ success: false, message: 'Nội dung bình luận không được để trống' });
+  if (sub.expiresAt && new Date(sub.expiresAt).getTime() < Date.now()) {
+    delete inMemorySubscriptions[userKey];
+    return { planId: 'free', activatedAt: null, expiresAt: null, orderCode: null };
   }
+  return sub;
+}
 
-  const cleanAuthor = stripHtmlTags(author).slice(0, 80) || 'Bạn đọc yêu tiếng Nhật';
-  const cleanContent = stripHtmlTags(content).slice(0, 1500);
-  if (!cleanContent) {
-    return res.status(400).json({ success: false, message: 'Nội dung bình luận không hợp lệ.' });
+function getBillingCoupons() {
+  return Object.assign(Object.create(null), BILLING_COUPONS, couponOverrides);
+}
+
+function couponUsage(code, replaceForUser, now = Date.now()) {
+  let paid = 0;
+  let held = 0;
+  for (const order of inMemoryBillingOrders) {
+    if (order.coupon !== code) continue;
+    if (order.status === 'paid') paid += 1;
+    else if (order.status === 'pending' && order.userKey !== replaceForUser &&
+      Date.parse(order.expiresAt) >= now) held += 1;
   }
-  const cleanRating = Math.min(5, Math.max(1, parseInt(rating) || 5));
+  return { paid, held };
+}
 
-  let savedComment = null;
-  let newAvgRating = cleanRating;
-  let newTotalRatings = 1;
+function isPaidPlan(id) {
+  return typeof id === 'string' && Object.hasOwn(BILLING_PLANS, id) && BILLING_PLANS[id].price > 0;
+}
 
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const insRes = await db.pool.query(
-        `INSERT INTO forum_comments (article_id, author, author_name, rating, content, likes, created_at)
-         VALUES ($1, $2, $2, $3, $4, 0, NOW())
-         RETURNING id, article_id, author, rating, content, likes,
-                   TO_CHAR(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt",
-                   created_at`,
-        [articleId, cleanAuthor, cleanRating, cleanContent]
-      );
-      savedComment = insRes.rows[0];
-
-      const rRes = await db.pool.query(
-        `SELECT COALESCE(ROUND(AVG(rating)::numeric, 1), 5.0)::float as avg_rating,
-                COUNT(*)::int as total_ratings
-         FROM forum_comments
-         WHERE article_id = $1`,
-        [articleId]
-      );
-      if (rRes.rows.length > 0) {
-        newAvgRating = rRes.rows[0].avg_rating;
-        newTotalRatings = rRes.rows[0].total_ratings;
-      }
-    } catch (err) {
-      console.error('[DB Forum Insert Comment Error]', err.message);
-    }
+function validateServerCoupon(rawCode, replaceForUser, planId) {
+  const clean = stripHtmlTags(rawCode || '').toUpperCase();
+  if (!clean) return { valid: false, message: 'Vui lòng nhập mã giảm giá.' };
+  const found = getBillingCoupons()[clean];
+  if (!found) return { valid: false, message: 'Mã giảm giá không tồn tại.' };
+  if (found.deleted || found.enabled === false) return { valid: false, message: 'Mã giảm giá đã được tắt.' };
+  if (found.expiresAt && new Date(found.expiresAt).getTime() < Date.now()) {
+    return { valid: false, expired: true, message: 'Mã giảm giá ' + found.code + ' đã hết hạn sử dụng.' };
   }
-
-  if (!savedComment) {
-    savedComment = {
-      id: Date.now(),
-      article_id: articleId,
-      author: cleanAuthor,
-      rating: cleanRating,
-      content: cleanContent,
-      createdAt: 'Vừa xong',
-      likes: 0
-    };
+  if (planId !== undefined && (!isPaidPlan(planId) ||
+      (found.planIds?.length && !found.planIds.includes(planId)))) {
+    return { valid: false, message: 'Mã giảm giá không áp dụng cho gói này.' };
   }
-
-  // Sync memory cache
-  if (!article.comments) article.comments = [];
-  article.comments.unshift(savedComment);
-  article.rating = newAvgRating;
-  article.totalRatings = newTotalRatings;
-
-  res.json({
-    success: true,
-    comment: savedComment,
-    data: savedComment,
-    rating: newAvgRating,
-    avgRating: newAvgRating,
-    totalRatings: newTotalRatings,
-    totalComments: article.comments.length,
-    message: 'Bình luận và đánh giá thực tế của bạn đã được lưu trữ thành công vào hệ thống!'
-  });
-});
-
-// 9.4 Get general reviews (Persisted in PostgreSQL)
-app.get('/api/forum/reviews', async (req, res) => {
-  let list = [];
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const rRes = await db.pool.query(
-        `SELECT id, author, center_name as "centerName", rating, content,
-                TO_CHAR(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt",
-                true as verified
-         FROM forum_reviews
-         ORDER BY id DESC`
-      );
-      list = rRes.rows;
-    } catch (err) {
-      console.error('[DB Reviews Error]', err.message);
-    }
+  if (found.maxUses != null) {
+    const { paid, held } = couponUsage(found.code, replaceForUser);
+    if (paid + held >= found.maxUses) return { valid: false, message: 'Mã giảm giá đã hết lượt sử dụng.' };
   }
+  return { valid: true, coupon: found };
+}
 
-  if (list.length === 0) {
-    list = generalReviews;
-  }
-
-  res.json({
-    success: true,
-    total: list.length,
-    data: list
-  });
-});
-
-// 9.4.1 Get Japanese Language Centers Directory
-app.get('/api/forum/centers', (req, res) => {
-  const { city, search } = req.query;
-  let list = japaneseCenters;
-
-  if (city && city !== 'all') {
-    list = list.filter(c => c.city.toLowerCase() === city.toLowerCase());
-  }
-
-  if (search) {
-    const q = search.toLowerCase().trim();
-    list = list.filter(c =>
-      c.name.toLowerCase().includes(q) ||
-      c.address.toLowerCase().includes(q) ||
-      c.city.toLowerCase().includes(q) ||
-      c.strengths.some(s => s.toLowerCase().includes(q))
-    );
-  }
-
-  res.json({
-    success: true,
-    total: list.length,
-    data: list
-  });
-});
-
-// 9.5 Add general review (Persisted in PostgreSQL)
-app.post('/api/forum/reviews', async (req, res) => {
-  const { author, centerName, content, rating = 5 } = req.body;
-  if (!content || !content.trim()) {
-    return res.status(400).json({ success: false, message: 'Nội dung đánh giá không được để trống' });
-  }
-
-  const cleanAuthor = author?.trim() || 'Học viên tiếng Nhật';
-  const cleanCenter = centerName?.trim() || 'Khóa học tiếng Nhật N5 - HYPER';
-  const cleanContent = content.trim();
-  const cleanRating = Math.min(5, Math.max(1, parseInt(rating) || 5));
-
-  let savedRev = null;
-  if (db.pool && db.isDbConnected()) {
-    try {
-      const insRes = await db.pool.query(
-        `INSERT INTO forum_reviews (author, center_name, rating, content, created_at)
-         VALUES ($1, $2, $3, $4, NOW())
-         RETURNING id, author, center_name as "centerName", rating, content,
-                   TO_CHAR(created_at, 'DD/MM/YYYY HH24:MI') as "createdAt"`,
-        [cleanAuthor, cleanCenter, cleanRating, cleanContent]
-      );
-      savedRev = insRes.rows[0];
-      savedRev.verified = true;
-    } catch (err) {
-      console.error('[DB Insert Review Error]', err.message);
-    }
-  }
-
-  if (!savedRev) {
-    savedRev = {
-      id: Date.now(),
-      author: cleanAuthor,
-      centerName: cleanCenter,
-      rating: cleanRating,
-      content: cleanContent,
-      createdAt: 'Vừa xong',
-      verified: true
-    };
-  }
-
-  generalReviews.unshift(savedRev);
-
-  res.json({
-    success: true,
-    review: savedRev,
-    data: savedRev,
-    message: 'Đánh giá thực tế của bạn đã được ghi nhận trên hệ thống!'
-  });
-});
-
-// ── 10. SUPPORT & USER FEEDBACK (Real Email Dispatch to thuatnguyen1204@gmail.com) ──
-app.post('/api/support/feedback', async (req, res) => {
-  const { name, email, phone, category, message } = req.body;
-  if (!message || !message.trim()) {
-    return res.status(400).json({ success: false, message: 'Nội dung phản hồi không được để trống.' });
-  }
-
-  const cleanName = (name || 'Học viên ẩn danh').trim();
-  const cleanEmail = (email || 'Chưa cung cấp email').trim();
-  const cleanPhone = (phone || '0345698251').trim();
-  const cleanMessage = message.trim();
-  const categoryLabels = {
-    bug: 'Báo lỗi phát âm / giao diện',
-    feature: 'Đề xuất tính năng mới',
-    content: 'Góp ý nội dung giáo trình JLPT',
-    general: 'Góp ý chung / Khác'
+function getSepayBankConfig() {
+  return {
+    bankCode: process.env.SEPAY_BANK_CODE || 'TPBank',
+    accountNumber: process.env.SEPAY_ACCOUNT_NUMBER || '',
+    accountName: process.env.SEPAY_ACCOUNT_NAME || ''
   };
-  const categoryText = categoryLabels[category] || category || 'Góp ý chung';
-  const sentTime = new Date().toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+}
 
-  // 1. Save to PostgreSQL if connected
+function buildSepayQrUrl(amount, orderCode) {
+  const cfg = getSepayBankConfig();
+  return (
+    'https://qr.sepay.vn/img?acc=' +
+    encodeURIComponent(cfg.accountNumber) +
+    '&bank=' +
+    encodeURIComponent(cfg.bankCode) +
+    '&amount=' +
+    encodeURIComponent(String(amount)) +
+    '&des=' +
+    encodeURIComponent(orderCode) +
+    '&template=compact'
+  );
+}
+
+function timingSafeCompare(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+const importedExamDir = path.join(__dirname, 'data', 'imported-exams');
+const importedExamId = /^JLPT_N[1-5]_DE_(0[1-9]|10)$/;
+
+function signExamMedia(id, expires) {
+  return crypto.createHmac('sha256', JWT_SECRET).update(`imported-exam:${id}:${expires}`).digest('hex');
+}
+
+app.get('/api/imported-exams/:id', (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const { id } = req.params;
+  const match = importedExamId.exec(id);
+  if (!match) return res.status(404).json({ success: false });
+  const subscription = getActiveServerSubscription(getCallerUserKey(req));
+  const plan = BILLING_PLANS[subscription.planId] || BILLING_PLANS.free;
+  if (Number(match[1]) > plan.jlptLimit) return res.status(403).json({ success: false });
+  fs.readFile(path.join(importedExamDir, id, 'exam.json'), 'utf8', (error, data) => {
+    if (error?.code === 'ENOENT') return res.status(404).json({ success: false });
+    if (error) return next(error);
+    try {
+      const expires = Math.floor(Date.now() / 1000) + 4 * 60 * 60;
+      const mediaQuery = new URLSearchParams({ expires: String(expires), grant: signExamMedia(id, expires) });
+      return res.json({ ...JSON.parse(data), mediaQuery: mediaQuery.toString() });
+    } catch (parseError) {
+      return next(parseError);
+    }
+  });
+});
+
+app.get('/api/imported-exams/:id/:kind/:file', (req, res, next) => {
+  const { id, kind, file } = req.params;
+  if (!importedExamId.test(id) ||
+      !(kind === 'audio' && /^[a-z0-9_-]+\.mp3$/i.test(file) || kind === 'images' && /^[a-z0-9_-]+\.png$/i.test(file))) {
+    return res.status(404).end();
+  }
+  const { expires, grant } = req.query;
+  if (!/^\d{10}$/.test(expires || '') || !/^[a-f0-9]{64}$/.test(grant || '') ||
+      Number(expires) <= Date.now() / 1000 || !timingSafeCompare(grant, signExamMedia(id, expires))) {
+    return res.status(403).end();
+  }
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.sendFile(path.join(importedExamDir, id, kind, file), { cacheControl: false }, error => {
+    if (error?.status === 404 && !res.headersSent) return res.status(404).end();
+    if (error) next(error);
+  });
+});
+
+// ── AI ASSISTANT ENDPOINT (BẮT BUỘC KIỂM TRA HẠN MỨC TUẦN PHÍA SERVER — CHỐNG BUFF LẬU) ──
+app.post('/api/ai/query', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const input = normalizeAiRequest(req.body);
+  if (!input) return res.status(400).json({ success: false, message: 'Kiểm tra nội dung và độ dài câu hỏi.' });
+  if (isExplicitlyOffTopic(input)) {
+    const reply = 'Sensei hỗ trợ học tiếng Nhật và ôn JLPT. Bạn muốn hỏi về từ vựng, ngữ pháp hay một câu cụ thể?';
+    return res.json({ success: true, data: { reply, explanation: reply, answer: reply, aiGenerated: false } });
+  }
+  if (activeAiRequests >= 8) {
+    res.setHeader('Retry-After', '5');
+    return res.status(503).json({ success: false, message: 'Sensei đang bận. Hãy thử lại sau vài giây.' });
+  }
+
+  activeAiRequests += 1;
+  try {
+    const userKey = getCallerUserKey(req);
+    const plan = BILLING_PLANS[getActiveServerSubscription(userKey).planId] || BILLING_PLANS.free;
+    const { kind } = input;
+    const limit = kind === 'chat' ? plan.aiChatWeekly : plan.aiAnalysisWeekly;
+    const week = getServerWeekKey();
+    let reservation;
+    try {
+      reservation = await reserveUsage(getAiQuotaIdentity(req, res, userKey), week, kind, limit);
+    } catch (error) {
+      console.warn('[AI quota]', error.code || error.name);
+      if (userKey.startsWith('u:')) return res.json(generateStudyFallback(input));
+      return res.status(503).json({ success: false, message: 'Chưa xác minh được lượt AI. Vui lòng thử lại sau.' });
+    }
+    const { allowed, usage } = reservation;
+    const quota = {
+      planId: plan.id,
+      week: usage.week,
+      chatUsed: usage.chat,
+      chatLimit: plan.aiChatWeekly,
+      analysisUsed: usage.analysis,
+      analysisLimit: plan.aiAnalysisWeekly
+    };
+    if (!allowed) {
+      const message = 'Bạn đã dùng hết lượt ' + (kind === 'chat' ? 'chat' : 'phân tích') + ' AI trong tuần.';
+      return res.json({
+        success: true, quotaExceeded: true, quota,
+        data: { reply: message, explanation: message, answer: message, aiGenerated: false }
+      });
+    }
+
+    const response = await generateAiResponse(input);
+    res.json({ ...response, quota });
+  } catch (error) {
+    console.error('[AI query]', error.code || error.name);
+    res.status(503).json({ success: false, message: 'Sensei đang tạm gián đoạn. Hãy thử lại sau.' });
+  } finally {
+    activeAiRequests -= 1;
+  }
+});
+
+// Lấy trạng thái gói, hạn mức tuần & lịch sử đơn hàng chuẩn từ server
+function publicOrder(order) {
+  const { userKey, sepayTxId, ...details } = order;
+  return details;
+}
+
+function publicCoupon(coupon) {
+  const { code, percent, label, expiresAt, planIds = [] } = coupon;
+  return { code, percent, label, expiresAt, planIds };
+}
+
+app.get('/api/billing/status', async (req, res, next) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    const userKey = getCallerUserKey(req);
+    const subscription = getActiveServerSubscription(userKey);
+    const plan = BILLING_PLANS[subscription.planId] || BILLING_PLANS.free;
+    let usage = null;
+    try {
+      usage = await readUsage(getAiQuotaIdentity(req, res, userKey), getServerWeekKey());
+    } catch (error) {
+      console.warn('[Billing quota]', error.code || error.name);
+    }
+    const coupons = Object.keys(BILLING_COUPONS)
+      .map(code => validateServerCoupon(code, userKey))
+      .filter(check => check.valid)
+      .map(({ coupon }) => publicCoupon(coupon));
+    const authenticated = userKey.startsWith('u:');
+    const orders = authenticated
+      ? inMemoryBillingOrders.filter(order => order.userKey === userKey && order.status === 'paid').slice(0, 20)
+        .map(publicOrder)
+      : [];
+    res.json({ success: true, authenticated, subscription, plan, plans: Object.values(BILLING_PLANS), usage, coupons, orders });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Kiểm tra mã giảm giá phía server (có kiểm tra hạn dùng)
+app.post('/api/billing/validate-coupon', writeRateLimit, (req, res) => {
+  const { code, planId } = req.body || {};
+  const check = validateServerCoupon(code, getCallerUserKey(req), planId);
+  if (!check.valid) {
+    return res.status(400).json({ success: false, message: check.message, expired: Boolean(check.expired) });
+  }
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ success: true, coupon: publicCoupon(check.coupon) });
+});
+
+// Tạo đơn thanh toán VietQR TPBank — BẮT BUỘC ĐĂNG NHẬP TÀI KHOẢN
+app.post('/api/billing/create-order', writeRateLimit, (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!req.user || (!req.user.id && !req.user.email)) {
+    return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập tài khoản trước khi mua gói nâng cấp.' });
+  }
+  const { planId, coupon } = req.body || {};
+  if (!isPaidPlan(planId)) {
+    return res.status(400).json({ success: false, message: 'Gói nâng cấp không hợp lệ.' });
+  }
+
+  const bank = getSepayBankConfig();
+  if (!billingStorageConfigured || !bank.accountNumber || !bank.accountName) {
+    return res.status(503).json({ success: false, message: 'Thanh toán chuyển khoản tạm thời chưa khả dụng.' });
+  }
+  const plan = BILLING_PLANS[planId];
+  let appliedCoupon = null;
+  if (coupon && String(coupon).trim()) {
+    const check = validateServerCoupon(coupon, getCallerUserKey(req), planId);
+    if (!check.valid) {
+      return res.status(400).json({ success: false, message: check.message });
+    }
+    appliedCoupon = check.coupon;
+  }
+
+  const basePrice = plan.price;
+  const discountAmount = appliedCoupon ? Math.round((basePrice * appliedCoupon.percent) / 100) : 0;
+  // Bảo vệ tối thiểu 1.000đ để không bao giờ có đơn 0đ kích hoạt lậu
+  const finalPrice = Math.max(1000, basePrice - discountAmount);
+
+  const userKey = getCallerUserKey(req);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 15 * 60 * 1000); // Đơn QR có hiệu lực 15 phút
+  let orderCode;
+  do {
+    orderCode = 'HYPER' + crypto.randomInt(10000000, 100000000);
+  } while (inMemoryBillingOrders.some(order => order.orderCode === orderCode));
+
+  // Hủy các đơn pending cũ cùng user để chống spam đơn rác
+  const order = {
+    orderCode,
+    userKey,
+    userEmail: req.user.email || '',
+    planId: plan.id,
+    planName: plan.name,
+    basePrice,
+    discountAmount,
+    amount: finalPrice,
+    coupon: appliedCoupon ? appliedCoupon.code : null,
+    method: 'sepay_vietqr',
+    status: 'pending',
+    createdAt: now.toISOString(),
+    expiresAt: expiresAt.toISOString(),
+    paidAt: null
+  };
+  if (!persistBillingChange(() => {
+    inMemoryBillingOrders.forEach((o) => {
+      if (o.userKey === userKey && o.status === 'pending') {
+        o.status = 'cancelled';
+      }
+    });
+    inMemoryBillingOrders.unshift(order);
+  })) return res.status(503).json({ success: false, message: 'Chưa lưu được đơn hàng. Vui lòng thử lại.' });
+
+  res.json({
+    success: true,
+    order: publicOrder(order),
+    bank,
+    qrUrl: buildSepayQrUrl(finalPrice, orderCode)
+  });
+});
+
+// Kiểm tra trạng thái đơn hàng (bắt buộc đăng nhập & đúng chủ đơn — chống IDOR)
+app.get('/api/billing/order/:orderCode', (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (!req.user || (!req.user.id && !req.user.email)) {
+    return res.status(401).json({ success: false, message: 'Vui lòng đăng nhập.' });
+  }
+  const userKey = getCallerUserKey(req);
+  const code = stripHtmlTags(req.params.orderCode || '').toUpperCase();
+  const order = inMemoryBillingOrders.find((o) => o.orderCode.toUpperCase() === code && o.userKey === userKey);
+  if (!order) {
+    return res.status(404).json({ success: false, message: 'Không tìm thấy đơn hàng.' });
+  }
+  if (order.status === 'pending' && order.expiresAt && new Date(order.expiresAt).getTime() < Date.now()) {
+    order.status = 'expired';
+  }
+  res.json({
+    success: true,
+    order: publicOrder(order),
+    paid: order.status === 'paid',
+    expired: order.status === 'expired'
+  });
+});
+
+// SePay Webhook chính thức — CỔNG DUY NHẤT ĐƯỢC PHÉP KÍCH HOẠT GÓI SAU KHI NHẬN TIỀN THẬT
+app.post('/api/billing/sepay-webhook', (req, res) => {
+  const expectedKey = process.env.SEPAY_WEBHOOK_API_KEY;
+  if (!expectedKey) {
+    return res.status(503).json({ success: false, message: 'Webhook secret not configured.' });
+  }
+  const authHeader = String(req.headers['authorization'] || req.headers['x-api-key'] || '').trim();
+  const token = authHeader.replace(/^Apikey\s+/i, '').replace(/^Bearer\s+/i, '').trim();
+  if (!token || !timingSafeCompare(token, expectedKey)) {
+    return res.status(401).json({ success: false, message: 'Invalid SePay webhook API key.' });
+  }
+
+  const body = req.body || {};
+  const txId = String(body.id || body.referenceCode || '').trim();
+  if (txId && processedSepayTxIds.has(txId)) {
+    return res.status(200).json({ success: true, duplicate: true });
+  }
+
+  const transferType = String(body.transferType || '').toLowerCase();
+  const transferAmount = Number(body.transferAmount || 0);
+  const contentText = (String(body.content || '') + ' ' + String(body.description || '') + ' ' + String(body.code || '')).toUpperCase();
+
+  if (transferType !== 'in' || !Number.isFinite(transferAmount) || transferAmount <= 0) {
+    return res.status(200).json({ success: true, ignored: true });
+  }
+
+  const now = new Date();
+  const matched = inMemoryBillingOrders.find((o) => {
+    if (o.status !== 'pending') return false;
+    if (o.expiresAt && new Date(o.expiresAt).getTime() < now.getTime()) return false;
+    return contentText.includes(o.orderCode.toUpperCase()) && transferAmount >= o.amount;
+  });
+
+  if (matched) {
+    if (!persistBillingChange(() => {
+      if (txId) processedSepayTxIds.add(txId);
+      const plan = BILLING_PLANS[matched.planId];
+      const subExpires = plan && plan.durationDays ? new Date(now.getTime() + plan.durationDays * 86400000).toISOString() : null;
+      matched.status = 'paid';
+      matched.paidAt = now.toISOString();
+      matched.sepayTxId = txId || null;
+      inMemorySubscriptions[matched.userKey] = {
+        planId: matched.planId,
+        activatedAt: now.toISOString(),
+        expiresAt: subExpires,
+        orderCode: matched.orderCode
+      };
+    })) return res.status(503).json({ success: false, message: 'Chưa lưu được giao dịch.' });
+    return res.status(200).json({ success: true, activated: true, orderCode: matched.orderCode });
+  }
+
+  return res.status(200).json({ success: true, matched: false });
+});
+
+// Support feedback
+const { prepareFeedbackTable, localFeedbackEnabled, saveLocalFeedback } = require('./services/supportFeedback');
+app.post('/api/support/feedback', async (req, res) => {
+  const input = req.body || {};
+  const clean = key => typeof input[key] === 'string' ? input[key].trim() : '';
+  const name = clean('name') || 'Học viên ẩn danh';
+  const email = clean('email');
+  const phone = clean('phone');
+  const message = clean('message');
+  const labels = new Map([
+    ['bug', 'Báo lỗi'], ['feature', 'Đề xuất tính năng'],
+    ['content', 'Góp ý nội dung JLPT'], ['general', 'Góp ý chung']
+  ]);
+  const category = labels.get(clean('category')) || labels.get('general');
+  if (!message || message.length > 5000 || name.length > 100 || phone.length > 50 ||
+      email.length > 150 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
+    return res.status(400).json({ success: false, message: 'Vui lòng kiểm tra email và độ dài các trường phản hồi.' });
+  }
+
+  const accepted = () => res.json({ success: true, message: 'Phản hồi của bạn đã được tiếp nhận.' });
+  let saved = false;
   if (db.pool && db.isDbConnected()) {
     try {
-      await db.pool.query(`
-        CREATE TABLE IF NOT EXISTS support_feedbacks (
-          id SERIAL PRIMARY KEY,
-          name VARCHAR(255),
-          email VARCHAR(255),
-          phone VARCHAR(50),
-          category VARCHAR(100),
-          message TEXT,
-          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        );
-      `);
+      await prepareFeedbackTable(db.pool);
       await db.pool.query(
-        'INSERT INTO support_feedbacks (name, email, phone, category, message) VALUES ($1, $2, $3, $4, $5)',
-        [cleanName, cleanEmail, cleanPhone, categoryText, cleanMessage]
+        'INSERT INTO support_feedbacks (user_name, user_email, name, email, phone, category, message) VALUES ($1, $2, $1, $2, $3, $4, $5)',
+        [name, email, phone, category, message]
       );
-    } catch (dbErr) {
-      console.warn('[Support Feedback] DB insert warning:', dbErr.message);
+      saved = true;
+    } catch (error) {
+      console.warn('[Support Feedback] Database:', error.code || error.name);
     }
   }
 
-  // 2. Format Professional HTML Email
-  const htmlContent = `
-  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 620px; margin: 0 auto; background: #ffffff; border-radius: 16px; border: 1px solid #fed7e2; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06);">
-    <div style="background: linear-gradient(135deg, #db2777 0%, #e11d48 100%); padding: 24px 30px; text-align: left; color: #ffffff;">
-      <h2 style="margin: 0 0 6px 0; font-size: 20px; font-weight: 800; letter-spacing: -0.5px;">HYPER JAPANESE — PHẢN HỒI HỌC VIÊN MỚI</h2>
-      <p style="margin: 0; font-size: 13px; opacity: 0.9;">Hệ thống nhận thông tin phản hồi từ học viên trực tiếp trên Web App</p>
-    </div>
-    
-    <div style="padding: 26px 30px; color: #334155; line-height: 1.6; font-size: 14px;">
-      <div style="background: #fff5f7; border-left: 4px solid #db2777; padding: 14px 18px; border-radius: 8px; margin-bottom: 22px;">
-        <p style="margin: 0; font-size: 13px; font-weight: 700; color: #9d174d;">CHỦ ĐỀ: ${categoryText.toUpperCase()}</p>
-        <p style="margin: 4px 0 0 0; font-size: 12px; color: #64748b;">Thời gian nhận: ${sentTime} (Giờ Việt Nam)</p>
-      </div>
-
-      <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
-        <tr>
-          <td style="padding: 8px 0; font-weight: 700; width: 140px; color: #475569;">Họ và tên:</td>
-          <td style="padding: 8px 0; color: #0f172a; font-weight: 600;">${cleanName}</td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 0; font-weight: 700; color: #475569;">Email người gửi:</td>
-          <td style="padding: 8px 0;"><a href="mailto:${cleanEmail}" style="color: #db2777; text-decoration: none; font-weight: 600;">${cleanEmail}</a></td>
-        </tr>
-        <tr>
-          <td style="padding: 8px 0; font-weight: 700; color: #475569;">Số điện thoại / Zalo:</td>
-          <td style="padding: 8px 0; color: #0f172a; font-weight: 600;"><a href="tel:${cleanPhone}" style="color: #0284c7; text-decoration: none;">${cleanPhone}</a></td>
-        </tr>
-      </table>
-
-      <div style="margin-top: 10px;">
-        <p style="font-weight: 700; color: #1e293b; margin: 0 0 8px 0;">Nội dung phản hồi chi tiết:</p>
-        <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; font-size: 14px; color: #1e293b; white-space: pre-wrap; line-height: 1.7;">${cleanMessage}</div>
-      </div>
-    </div>
-
-    <div style="background: #f8fafc; padding: 18px 30px; border-top: 1px solid #f1f5f9; text-align: center; font-size: 12px; color: #94a3b8;">
-      <p style="margin: 0 0 4px 0;">Email gửi tự động từ <strong>HYPER Japanese Platform</strong> tới quản trị viên <strong>thuatnguyen1204@gmail.com</strong></p>
-      <p style="margin: 0;">Hotline / Zalo hỗ trợ: 0345698251</p>
-    </div>
-  </div>
-  `;
-
-  // 3. Dispatch via nodemailer
-  try {
+  async function sendFeedbackEmail() {
+    const recipient = process.env.SUPPORT_INBOX || process.env.ADMIN_EMAIL;
     const smtpUser = process.env.SMTP_USER || process.env.EMAIL_USER;
     const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS || '').replace(/\s+/g, '');
-
-    if (smtpUser && smtpPass) {
-      const transporter = nodemailer.createTransport({
+    if (!smtpUser || !smtpPass || !recipient) return false;
+    try {
+      const transport = nodemailer.createTransport({
         service: 'gmail',
-        auth: { user: smtpUser, pass: smtpPass }
+        auth: { user: smtpUser, pass: smtpPass },
+        connectionTimeout: 5000,
+        greetingTimeout: 5000,
+        socketTimeout: 5000
       });
-
-      await transporter.sendMail({
-        from: `"HYPER JLPT Feedback" <${smtpUser}>`,
-        to: 'thuatnguyen1204@gmail.com',
-        replyTo: cleanEmail !== 'Chưa cung cấp email' ? cleanEmail : undefined,
-        subject: `[HYPER JLPT] Phản hồi mới từ học viên: ${cleanName} (${categoryText})`,
-        html: htmlContent
+      const result = await transport.sendMail({
+        from: { name: 'HYPER JLPT', address: smtpUser },
+        to: recipient,
+        replyTo: email || undefined,
+        subject: '[HYPER JLPT] Phản hồi học viên',
+        text: [category, name, email, phone, message].filter(Boolean).join('\n\n')
       });
-      console.log(`[Email] Đã gửi thư phản hồi học viên thành công tới thuatnguyen1204@gmail.com.`);
-    } else {
-      console.log(`[Email Simulation] Nhận phản hồi mới từ ${cleanName} (${cleanEmail}). Nội dung đã ghi nhận và lưu trữ an toàn.`);
+      return Boolean(result.accepted.length);
+    } catch (error) {
+      console.warn('[Support Feedback] Email:', error.code || error.name);
+      return false;
     }
-  } catch (emailErr) {
-    console.warn('[Email Dispatch] Warning:', emailErr.message);
+  }
+  if (saved) {
+    void sendFeedbackEmail();
+    return accepted();
+  }
+  if (await sendFeedbackEmail()) return accepted();
+
+  if (localFeedbackEnabled()) {
+    try {
+      await saveLocalFeedback({ name, email, phone, category, message });
+      return accepted();
+    } catch (error) {
+      console.warn('[Support Feedback] Local store:', error.code || error.name);
+    }
   }
 
-  res.json({
-    success: true,
-    message: 'Phản hồi của bạn đã được tiếp nhận và chuyển đến hòm thư thuatnguyen1204@gmail.com thành công!'
-  });
+  return res.status(503).json({ success: false, message: 'Chưa thể tiếp nhận phản hồi. Nội dung của bạn vẫn còn trong biểu mẫu.' });
 });
 
 // Health check & Keep-alive endpoint
-app.get('/api/health', (req, res) => {
-  const uptimeSeconds = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
-  res.json({
-    status: 'online',
-    platform: 'HYPER JP NihongoHub V3',
-    uptime_seconds: uptimeSeconds,
-    db_mode: db.isDbConnected() ? 'PostgreSQL' : 'In-Memory Engine',
-    keep_alive: process.env.RENDER_EXTERNAL_URL || process.env.KEEP_ALIVE_URL ? 'active' : 'idle',
-    timestamp: new Date().toISOString()
-  });
+app.get('/api/health', (_req, res) => res.json({ status: 'online' }));
+app.get('/api/ready', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    if (draining || !db.isDbConnected() || !billingStorageConfigured) return res.status(503).json({ status: 'unavailable' });
+    await db.pool.query({ text: 'SELECT 1', query_timeout: 2000 });
+    return res.json({ status: 'ready' });
+  } catch {
+    return res.status(503).json({ status: 'unavailable' });
+  }
 });
 
 // App Version & Live Deploy Detection
@@ -2658,7 +2288,7 @@ app.get('/api/version', (req, res) => {
 
 // Native Studio-Quality Tokyo Japanese & Bilingual Speech Synthesis Proxy
 // Streams official Google TTS audio with native pitch accent, natural pronunciation and zero clipping
-app.get('/api/tts', (req, res) => {
+app.get('/api/tts', ttsRateLimit, (req, res) => {
   const rawText = (req.query.text || '').toString().trim();
   const lang = (req.query.lang || 'ja').toString().trim();
   if (!rawText) return res.status(400).send('Text is required');
@@ -2704,7 +2334,7 @@ app.get('/api/tts', (req, res) => {
 
   ttsReq.on('error', (err) => {
     console.error('TTS upstream error:', err.message);
-    if (!res.headersSent) res.status(500).send(err.message);
+    if (!res.headersSent) res.status(502).json({ message: 'Dịch vụ phát âm tạm thời gián đoạn.' });
   });
 });
 
@@ -2713,7 +2343,6 @@ app.get('/robots.txt', (req, res) => {
   res.type('text/plain');
   res.send(`User-agent: *
 Allow: /
-Allow: /api/forum/
 Allow: /privacy
 Allow: /terms
 Allow: /data-deletion
@@ -2721,218 +2350,166 @@ Allow: /data-deletion
 Sitemap: https://hyper-jlpt.onrender.com/sitemap.xml`);
 });
 
-app.get('/sitemap.xml', (req, res) => {
-  res.type('application/xml');
-  const articleUrls = forumArticles.slice(0, 100).map(a => '  <url>\n' +
-    '    <loc>https://hyper-jlpt.onrender.com/forum/' + a.slug + '</loc>\n' +
-    '    <lastmod>2026-11-01</lastmod>\n' +
-    '    <changefreq>daily</changefreq>\n' +
-    '    <priority>0.8</priority>\n' +
-    '    <image:image>\n' +
-    '      <image:loc>' + a.imageUrl.replace(/&/g, '&amp;') + '</image:loc>\n' +
-    '      <image:title>' + a.title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</image:title>\n' +
-    '      <image:caption>' + (a.imageCaption || a.title).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</image:caption>\n' +
-    '    </image:image>\n' +
-    '  </url>').join('\n');
-
-  res.send('<?xml version="1.0" encoding="UTF-8"?>\n' +
-'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>daily</changefreq>\n' +
-'    <priority>1.0</priority>\n' +
-'  </url>\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/forum</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>hourly</changefreq>\n' +
-'    <priority>0.9</priority>\n' +
-'  </url>\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/forum/trung-tam-tieng-nhat-da-nang</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>weekly</changefreq>\n' +
-'    <priority>0.9</priority>\n' +
-'  </url>\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/forum/trung-tam-tieng-nhat-ha-noi</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>weekly</changefreq>\n' +
-'    <priority>0.9</priority>\n' +
-'  </url>\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/forum/trung-tam-tieng-nhat-tp-ho-chi-minh</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>weekly</changefreq>\n' +
-'    <priority>0.9</priority>\n' +
-'  </url>\n' +
-'  <url>\n' +
-'    <loc>https://hyper-jlpt.onrender.com/forum/trung-tam-tieng-nhat-quang-nam</loc>\n' +
-'    <lastmod>2026-11-01</lastmod>\n' +
-'    <changefreq>weekly</changefreq>\n' +
-'    <priority>0.9</priority>\n' +
-'  </url>\n' +
-articleUrls + '\n' +
-'</urlset>');
-});
-
-// ── Meta Compliance: Privacy Policy ──
-app.get('/privacy', (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Chính sách quyền riêng tư | HyperJapanese</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-50 text-slate-800 antialiased p-6 md:p-12">
-  <div class="max-w-3xl mx-auto bg-white p-8 md:p-10 rounded-2xl shadow-sm border border-slate-200">
-    <div class="flex items-center gap-3 mb-6 pb-6 border-b border-slate-100">
-      <div class="w-10 h-10 rounded-xl bg-red-600 flex items-center justify-center text-white font-bold text-xl">H</div>
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900">Chính sách quyền riêng tư (Privacy Policy)</h1>
-        <p class="text-sm text-slate-500">HyperJapanese NihongoHub Platform | Cập nhật: 2026</p>
-      </div>
-    </div>
-    
-    <div class="space-y-6 text-sm md:text-base leading-relaxed text-slate-600">
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">1. Thông tin chúng tôi thu thập</h2>
-        <p>Khi bạn đăng nhập thông qua Google hoặc Facebook, chúng tôi chỉ thu thập các thông tin công khai cơ bản được sự đồng thuận của bạn:</p>
-        <ul class="list-disc pl-5 mt-2 space-y-1">
-          <li>Họ và tên hiển thị</li>
-          <li>Địa chỉ email liên hệ</li>
-          <li>Ảnh đại diện công khai (avatar)</li>
-        </ul>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">2. Mục đích sử dụng dữ liệu</h2>
-        <p>Dữ liệu được sử dụng duy nhất để:</p>
-        <ul class="list-disc pl-5 mt-2 space-y-1">
-          <li>Định danh tài khoản học viên và lưu trữ tiến trình học tập JLPT (N5 - N1)</li>
-          <li>Đồng bộ kết quả luyện thi, từ vựng và chuỗi ngày học trên các thiết bị</li>
-          <li>Gửi thông báo quan trọng liên quan đến tài khoản học tập</li>
-        </ul>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">3. Bảo mật và Lưu trữ</h2>
-        <p>Mọi thông tin cá nhân và dữ liệu học tập đều được mã hóa bằng tiêu chuẩn an toàn cao cấp và không bao giờ được chia sẻ hay bán cho bất kỳ bên thứ ba nào.</p>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">4. Quyền của bạn và Xóa dữ liệu</h2>
-        <p>Bạn có toàn quyền yêu cầu trích xuất hoặc xóa vĩnh viễn toàn bộ dữ liệu cá nhân của mình bất kỳ lúc nào bằng cách truy cập trang Hướng dẫn xóa dữ liệu hoặc gửi email trực tiếp tới quản trị viên.</p>
-      </section>
-
-      <section class="pt-4 border-t border-slate-100">
-        <p class="text-sm text-slate-500">Liên hệ quản trị viên: <a href="mailto:thuathyper05@gmail.com" class="text-red-600 font-medium hover:underline">thuathyper05@gmail.com</a></p>
-      </section>
-    </div>
-  </div>
-</body>
-</html>`);
-});
-
-// ── Meta Compliance: Terms of Service ──
-app.get('/terms', (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Điều khoản dịch vụ | HyperJapanese</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-50 text-slate-800 antialiased p-6 md:p-12">
-  <div class="max-w-3xl mx-auto bg-white p-8 md:p-10 rounded-2xl shadow-sm border border-slate-200">
-    <div class="flex items-center gap-3 mb-6 pb-6 border-b border-slate-100">
-      <div class="w-10 h-10 rounded-xl bg-red-600 flex items-center justify-center text-white font-bold text-xl">H</div>
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900">Điều khoản dịch vụ (Terms of Service)</h1>
-        <p class="text-sm text-slate-500">HyperJapanese NihongoHub Platform | Cập nhật: 2026</p>
-      </div>
-    </div>
-    
-    <div class="space-y-6 text-sm md:text-base leading-relaxed text-slate-600">
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">1. Giới thiệu</h2>
-        <p>Chào mừng bạn đến với nền tảng học tiếng Nhật HyperJapanese. Khi truy cập và sử dụng dịch vụ của chúng tôi, bạn đồng ý tuân thủ các điều khoản này.</p>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">2. Sử dụng tài khoản</h2>
-        <p>Học viên có trách nhiệm bảo mật thông tin đăng nhập của mình. Mọi hoạt động phát sinh từ tài khoản của bạn thuộc trách nhiệm của bạn.</p>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">3. Quyền sở hữu trí tuệ</h2>
-        <p>Toàn bộ tài liệu học tập, từ vựng, ngữ pháp, âm thanh phát âm và hệ thống AI được thiết kế và bảo vệ quyền tác giả bởi HyperJapanese.</p>
-      </section>
-
-      <section class="pt-4 border-t border-slate-100">
-        <p class="text-sm text-slate-500">Liên hệ hỗ trợ: <a href="mailto:thuathyper05@gmail.com" class="text-red-600 font-medium hover:underline">thuathyper05@gmail.com</a></p>
-      </section>
-    </div>
-  </div>
-</body>
-</html>`);
-});
-
-// ── Meta Compliance: User Data Deletion Instructions ──
-app.get('/data-deletion', (req, res) => {
-  res.send(`<!DOCTYPE html>
-<html lang="vi">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Hướng dẫn xóa dữ liệu | HyperJapanese</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-</head>
-<body class="bg-slate-50 text-slate-800 antialiased p-6 md:p-12">
-  <div class="max-w-3xl mx-auto bg-white p-8 md:p-10 rounded-2xl shadow-sm border border-slate-200">
-    <div class="flex items-center gap-3 mb-6 pb-6 border-b border-slate-100">
-      <div class="w-10 h-10 rounded-xl bg-red-600 flex items-center justify-center text-white font-bold text-xl">H</div>
-      <div>
-        <h1 class="text-2xl font-bold text-slate-900">Hướng dẫn xóa dữ liệu người dùng (Data Deletion)</h1>
-        <p class="text-sm text-slate-500">HyperJapanese NihongoHub Platform | Chuẩn Facebook Meta Platform</p>
-      </div>
-    </div>
-    
-    <div class="space-y-6 text-sm md:text-base leading-relaxed text-slate-600">
-      <p>Theo chính sách nền tảng Meta Facebook và quy chuẩn quyền riêng tư GDPR, người dùng có toàn quyền xóa dữ liệu và lịch sử học tập của mình khỏi HyperJapanese bất kỳ lúc nào.</p>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">Cách 1: Gỡ ứng dụng trực tiếp trên Facebook</h2>
-        <ol class="list-decimal pl-5 space-y-2">
-          <li>Mở Facebook, vào mục <strong>Cài đặt và quyền riêng tư (Settings and Privacy)</strong> sau đó chọn <strong>Cài đặt (Settings)</strong>.</li>
-          <li>Tìm và bấm vào mục <strong>Ứng dụng và trang web (Apps and Websites)</strong>.</li>
-          <li>Tìm ứng dụng <strong>HyperJapanese</strong> trong danh sách ứng dụng đã kết nối.</li>
-          <li>Nhấp vào nút <strong>Gỡ (Remove)</strong> để hủy quyền truy cập.</li>
-        </ol>
-      </section>
-
-      <section>
-        <h2 class="text-lg font-semibold text-slate-800 mb-2">Cách 2: Yêu cầu xóa sạch toàn bộ hồ sơ dữ liệu qua Email</h2>
-        <p>Nếu bạn muốn xóa toàn bộ lịch sử điểm số, tiến trình từ vựng và tài khoản khỏi cơ sở dữ liệu hệ thống, vui lòng gửi email yêu cầu:</p>
-        <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 mt-2">
-          <p><strong>Email tiếp nhận:</strong> <span class="text-red-600 font-semibold">thuathyper05@gmail.com</span></p>
-          <p><strong>Tiêu đề:</strong> Yêu cầu xóa dữ liệu tài khoản HyperJapanese</p>
-          <p><strong>Nội dung:</strong> Cung cấp địa chỉ email bạn đã sử dụng để đăng nhập vào HyperJapanese.</p>
-        </div>
-        <p class="text-xs text-slate-500 mt-2">Hệ thống sẽ tiến hành xóa hoàn toàn dữ liệu trong vòng 24 giờ làm việc và gửi thông báo xác nhận về email của bạn.</p>
-      </section>
-    </div>
-  </div>
-</body>
-</html>`);
-});
+app.get('/sitemap.xml', (req, res) => res.sendFile(path.join(__dirname, '../frontend/public/sitemap.xml')));
+app.use('/policies', express.static(path.join(__dirname, '../frontend/public/policies')));
+app.get(['/privacy', '/terms', '/data-deletion', '/payment', '/complaints'], (req, res) => res.sendFile(path.join(__dirname, '../frontend/public/policies', path.basename(req.path) + '.html')));
 
 // ── 11. INDEPENDENT HIGH-SECURITY ADMIN PORTAL & AUDIT LOGS ──
-registerAdminRoutes(app);
+registerAdminRoutes(app, {
+  getUsersInMemory: () => inMemoryUsers.map(({ id, username, email, role, auth_provider, avatar_url, status, lock_reason, last_login_at, created_at }) =>
+    ({ id, username, email, role, auth_provider: auth_provider || 'local', avatar_url, status: status || 'active', lock_reason, last_login_at, created_at })),
+  findMemoryUser: id => inMemoryUsers.find(user => user.id === id),
+  getUserPlan: user => {
+    const subscription = getActiveServerSubscription('u:' + String(user.id || user.email).toLowerCase());
+    return { ...subscription, name: BILLING_PLANS[subscription.planId]?.name || 'Miễn phí' };
+  }
+});
+app.get('/api/admin/billing/plans', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.json({ items: Object.values(BILLING_PLANS) });
+});
+
+app.put('/api/admin/billing/plans/:id', requireAdmin, adminCouponRateLimit, (req, res) => {
+  const { id } = req.params;
+  if (!Object.hasOwn(DEFAULT_BILLING_PLANS, id)) return res.sendStatus(404);
+  const { price, aiChatWeekly, aiAnalysisWeekly, jlptLimit, features } = req.body || {};
+  const integer = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
+  if (!(id === 'free' ? price === 0 : integer(price, 1000, 100000000)) ||
+      !integer(aiChatWeekly, 0, 10000) || !integer(aiAnalysisWeekly, 0, 10000) ||
+      !integer(jlptLimit, 0, 999) || !Array.isArray(features) || features.length > 10 ||
+      features.some(item => typeof item !== 'string' || !item.trim() || item.length > 140)) {
+    return res.status(400).json({ message: 'Kiểm tra giá, hạn mức và nội dung đặc quyền.' });
+  }
+  const overrides = { price, aiChatWeekly, aiAnalysisWeekly, jlptLimit, features: features.map(item => item.trim()) };
+  if (!persistBillingChange(() => {
+    planOverrides[id] = overrides;
+    BILLING_PLANS[id] = { ...DEFAULT_BILLING_PLANS[id], ...overrides };
+  })) return res.status(503).json({ message: 'Chưa lưu được cấu hình gói.' });
+  return res.json({ item: BILLING_PLANS[id] });
+});
+
+app.get('/api/admin/billing/orders', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const now = Date.now();
+  const orders = inMemoryBillingOrders.map(order => ({
+    orderCode: order.orderCode,
+    userEmail: order.userEmail,
+    planId: order.planId,
+    planName: order.planName,
+    amount: order.amount,
+    status: order.status === 'pending' && new Date(order.expiresAt).getTime() <= now ? 'expired' : order.status,
+    createdAt: order.createdAt, paidAt: order.paidAt, basePrice: order.basePrice,
+    discountAmount: order.discountAmount, coupon: order.coupon, expiresAt: order.expiresAt,
+    transactionId: order.sepayTxId || null, method: order.method
+  }));
+  res.json({ orders, plans: Object.values(BILLING_PLANS).map(plan => ({
+    ...plan,
+    activeCount: Object.keys(inMemorySubscriptions).filter(key => getActiveServerSubscription(key).planId === plan.id).length
+  })) });
+});
+app.post('/api/admin/billing/orders/:code/recover', requireAdmin, (req, res) => {
+  const order = inMemoryBillingOrders.find(item => item.orderCode === req.params.code && item.status === 'paid');
+  const plan = order && BILLING_PLANS[order.planId];
+  const activated = order && Date.parse(order.paidAt);
+  if (!plan || !Number.isFinite(activated)) return res.status(404).json({ message: 'Không tìm thấy đơn đã thanh toán hợp lệ.' });
+  const current = inMemorySubscriptions[order.userKey];
+  const newerPaid = inMemoryBillingOrders.some(item => item.userKey === order.userKey && item.status === 'paid' && Date.parse(item.paidAt) > activated);
+  if (newerPaid || (current && Date.parse(current.activatedAt) > activated)) {
+    return res.status(409).json({ message: 'Tài khoản có đơn mới hơn. Chọn đơn đã thanh toán gần nhất.' });
+  }
+  const expiry = plan.durationDays ? activated + plan.durationDays * 86400000 : null;
+  if (expiry && expiry <= Date.now()) return res.status(409).json({ message: 'Thời hạn của gói theo đơn này đã kết thúc.' });
+  if (!persistBillingChange(() => {
+    inMemorySubscriptions[order.userKey] = {
+      planId: order.planId, orderCode: order.orderCode, activatedAt: order.paidAt,
+      expiresAt: expiry ? new Date(expiry).toISOString() : null
+    };
+  })) return res.status(503).json({ message: 'Chưa lưu được quyền gói.' });
+  res.json({ success: true });
+});
+
+function summarizeBillingCoupon(coupon, now = Date.now()) {
+  const { paid, held } = couponUsage(coupon.code, undefined, now);
+  const remainingUses = coupon.maxUses == null ? null : Math.max(0, coupon.maxUses - paid - held);
+  return {
+    ...coupon,
+    planIds: coupon.planIds || [],
+    enabled: coupon.enabled !== false,
+    status: coupon.enabled === false ? 'disabled' : Date.parse(coupon.expiresAt) < now ? 'expired' : remainingUses === 0 ? 'exhausted' : 'active',
+    paidUses: paid, heldUses: held, remainingUses
+  };
+}
+
+app.get('/api/admin/billing/coupons', requireAdmin, (_req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  const now = Date.now();
+  const items = Object.values(getBillingCoupons()).filter(coupon => !coupon.deleted).map(coupon => summarizeBillingCoupon(coupon, now));
+  const plans = Object.values(BILLING_PLANS).filter(plan => plan.price > 0).map(({ id, name }) => ({ id, name }));
+  res.json({ items, plans });
+});
+
+app.put('/api/admin/billing/coupons/:code', requireAdmin, adminCouponRateLimit, (req, res) => {
+  const code = req.params.code.trim().toUpperCase();
+  const { label, percent, expiryDate, enabled, create } = req.body || {};
+  const date = typeof expiryDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(expiryDate)
+    ? new Date(expiryDate + 'T23:59:59.999+07:00') : null;
+  const validDate = date && Number.isFinite(date.getTime()) &&
+    new Date(date.getTime() + 7 * 3600000).toISOString().slice(0, 10) === expiryDate;
+  if (!/^[A-Z0-9_-]{3,30}$/.test(code) || typeof label !== 'string' || !label.trim() || label.length > 100 ||
+      !Number.isInteger(percent) || percent < 1 || percent > 99 || !validDate || typeof enabled !== 'boolean' || typeof create !== 'boolean') {
+    return res.status(400).json({ message: 'Kiểm tra mã, tên chương trình, mức giảm từ 1–99% và ngày hết hạn.' });
+  }
+  const existing = getBillingCoupons()[code];
+  if (create && existing) return res.status(409).json({ message: existing.deleted ? 'Mã này đã được dùng trước đây. Chọn mã khác để giữ đúng lịch sử đơn hàng.' : 'Mã này đã tồn tại.' });
+  if (!create && (!existing || existing.deleted)) return res.status(404).json({ message: 'Không tìm thấy mã giảm giá.' });
+  const maxUses = req.body?.maxUses ?? existing?.maxUses ?? null;
+  const requestedLimit = req.body?.maxUses === null ? null : maxUses;
+  if (requestedLimit !== null && (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 1000000)) {
+    return res.status(400).json({ message: 'Số lượt tối đa phải là số nguyên từ 1 đến 1.000.000, hoặc để trống.' });
+  }
+  if (requestedLimit !== null) {
+    const { paid, held } = couponUsage(code);
+    if (requestedLimit < paid + held) {
+      return res.status(409).json({ message: 'Số lượt tối đa không thể thấp hơn số lượt đã dùng và đang giữ.' });
+    }
+  }
+  const planIds = req.body.planIds === undefined ? existing?.planIds || [] : req.body.planIds;
+  if (!Array.isArray(planIds) || planIds.length > Object.keys(BILLING_PLANS).length - 1 || !planIds.every(isPaidPlan)) {
+    return res.status(400).json({ message: 'Chọn các gói trả phí hợp lệ.' });
+  }
+  const coupon = { code, label: label.trim(), percent, expiresAt: date.toISOString(), enabled, maxUses: requestedLimit, planIds: [...new Set(planIds)] };
+  if (!persistBillingChange(() => { couponOverrides[code] = coupon; })) {
+    return res.status(503).json({ message: 'Chưa lưu được mã giảm giá.' });
+  }
+  res.json({ coupon: summarizeBillingCoupon(coupon) });
+});
+
+app.delete('/api/admin/billing/coupons/:code', requireAdmin, adminCouponRateLimit, (req, res) => {
+  const code = req.params.code.trim().toUpperCase();
+  const coupon = getBillingCoupons()[code];
+  if (!coupon || coupon.deleted) return res.status(404).json({ message: 'Không tìm thấy mã giảm giá.' });
+  if (!persistBillingChange(() => {
+    couponOverrides[code] = { ...coupon, enabled: false, deleted: true };
+  })) return res.status(503).json({ message: 'Chưa xóa được mã giảm giá.' });
+  return res.sendStatus(204);
+});
+
+const hasPremiumAccess = req => getActiveServerSubscription(getCallerUserKey(req)).planId !== 'free';
+registerResourceRoutes(app, requireAdmin, hasPremiumAccess);
+registerExamRoutes(app, requireAdmin, hasPremiumAccess);
+registerAnnouncementRoutes(app, requireAdmin, createRateLimiter('announcement-admin', 60, 600000), createRateLimiter('announcement-dismiss', 60, 600000));
+
+app.use('/api', (error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  if (error.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, message: 'Dữ liệu gửi lên không đúng định dạng.' });
+  }
+  if (error.type === 'entity.too.large') {
+    return res.status(413).json({ success: false, message: 'Dữ liệu gửi lên vượt quá giới hạn.' });
+  }
+  console.error('[API]', error.code || error.name);
+  return res.status(500).json({ success: false, message: 'Yêu cầu tạm thời không xử lý được.' });
+});
 
 // ── Production Frontend Serving (Unified Full-Stack Deployment on Render) ──
 const distPath = path.join(__dirname, '../frontend/dist');
@@ -2944,6 +2521,8 @@ if (fs.existsSync(distPath)) {
   app.get('*', (req, res, next) => {
     if (
       req.path.startsWith('/api') ||
+      req.path.startsWith('/jlpt-import/') ||
+      path.posix.extname(req.path) ||
       req.path === '/robots.txt' ||
       req.path === '/sitemap.xml' ||
       req.path === '/privacy' ||
@@ -2978,6 +2557,30 @@ if (RENDER_EXTERNAL_URL) {
   }, 10 * 60 * 1000); // 10 minutes
 }
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`[NihongoHub API] Server running on port ${PORT} (http://localhost:${PORT})`);
 });
+
+server.headersTimeout = 15000;
+server.requestTimeout = 60000;
+
+function drainServer() {
+  if (draining) return;
+  draining = true;
+  server.close(async error => {
+    if (error) process.exitCode = 1;
+    try {
+      await db.pool?.end();
+    } catch {
+      process.exitCode = 1;
+    }
+    process.exit(process.exitCode || 0);
+  });
+  server.closeIdleConnections();
+  setTimeout(() => {
+    server.closeAllConnections();
+    process.exit(1);
+  }, 20000).unref();
+}
+process.once('SIGTERM', drainServer);
+process.once('SIGINT', drainServer);

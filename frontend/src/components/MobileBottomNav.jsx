@@ -19,7 +19,7 @@ export default function MobileBottomNav({ onOpenMobileMenu }) {
   return (
     <nav
       aria-label="Điều hướng chính trên di động"
-      className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-xl border-t border-pink-100 flex items-center justify-around px-2 pt-1.5 shadow-[0_-6px_24px_rgba(219,39,119,0.08)]"
+      className="learner-mobile-nav lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white border-t border-slate-200 flex items-center justify-around px-2 pt-1.5"
       style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6px)' }}
     >
       {bottomItems.map(function (item) {
@@ -34,19 +34,19 @@ export default function MobileBottomNav({ onOpenMobileMenu }) {
               sounds.playFlip();
               setActiveTab(item.id);
             }}
-            className="relative flex-1 flex flex-col items-center justify-center py-1 min-h-[48px] transition-all cursor-pointer rounded-xl"
+            className="relative min-w-0 flex-1 flex flex-col items-center justify-center py-1 min-h-[48px] transition-all cursor-pointer rounded-xl"
           >
             {isActive && (
               <span
                 aria-hidden="true"
-                className="absolute -top-1.5 w-8 h-1 rounded-full bg-gradient-to-r from-pink-600 to-rose-500"
+                className="absolute -top-1.5 w-8 h-1 rounded-full bg-pink-600"
               />
             )}
             <div
               className={
                 'w-9 h-9 rounded-xl flex items-center justify-center transition-all duration-200 ' +
                 (isActive
-                  ? 'bg-gradient-to-tr from-pink-600 to-rose-500 text-white shadow-lotus-sm scale-105'
+                  ? 'bg-rose-50 text-rose-700'
                   : 'text-slate-500 hover:text-pink-600 hover:bg-pink-50/70')
               }
             >
@@ -54,7 +54,7 @@ export default function MobileBottomNav({ onOpenMobileMenu }) {
             </div>
             <span
               className={
-                'text-[10px] mt-0.5 tracking-tight truncate max-w-[68px] ' +
+                'text-[10px] mt-0.5 tracking-tight max-w-full px-0.5 text-center leading-tight ' +
                 (isActive ? 'text-pink-700 font-extrabold' : 'text-slate-600 font-semibold')
               }
             >
@@ -76,7 +76,7 @@ export default function MobileBottomNav({ onOpenMobileMenu }) {
         <div className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:text-pink-600 hover:bg-pink-50/70 transition-colors">
           <Menu size={19} />
         </div>
-        <span className="text-[10px] mt-0.5 tracking-tight truncate max-w-[68px] font-semibold text-slate-600">
+        <span className="text-[10px] mt-0.5 tracking-tight max-w-full px-0.5 text-center leading-tight font-semibold text-slate-600">
           Thêm
         </span>
       </button>

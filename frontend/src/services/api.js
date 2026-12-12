@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { applyServerBillingStatus, applyServerQuotaUpdate } from './subscription';
 
 const api = axios.create({
   baseURL: '/api',
@@ -15,6 +16,16 @@ api.interceptors.request.use((config) => {
 });
 
 // Active audio stream, session token and utterance references to prevent GC cutoff & overlapping
+api.interceptors.response.use(undefined, (error) => {
+  const token = localStorage.getItem('nihongo_token');
+  if (token && error.response?.data?.code === 'ACCOUNT_LOCKED' &&
+      error.config?.headers?.Authorization === 'Bearer ' + token &&
+      !/\/auth\/(?:login|social-login)$/.test(error.config.url || '')) {
+    window.dispatchEvent(new CustomEvent('account-locked', { detail: error.response.data.message }));
+  }
+  return Promise.reject(error);
+});
+
 let activeAudio = null;
 let currentUtterance = null;
 let speechSessionId = 0;
@@ -407,6 +418,8 @@ export const vocabService = {
 
 export const kanjiService = {
   getKanji: (params) => api.get('/kanji', { params }),
+  getExamples: (character, level, signal) =>
+    api.get('/kanji/' + encodeURIComponent(character) + '/examples', { params: { level }, signal }),
 };
 
 export const grammarService = {
@@ -430,21 +443,18 @@ export const progressService = {
 };
 
 export const aiService = {
-  query: function (data) {
-    return api.post('/ai/query', data, { timeout: 30000 });
+  query: async function (data) {
+    const payload = data || {};
+    const quotaKind = payload.quotaType || (payload.action === 'chat' ? 'chat' : 'analysis');
+    const res = await api.post('/ai/query', Object.assign({}, payload, { quotaType: quotaKind }), { timeout: 30000 });
+    if (res && res.data && res.data.quota) {
+      applyServerQuotaUpdate(res.data.quota);
+    }
+    return res;
   },
 };
 
-export const forumService = {
-  getArticles: (params) => api.get('/forum/articles', { params }),
-  getArticle: (id) => api.get(`/forum/articles/${id}`),
-  addComment: (id, data) => api.post(`/forum/articles/${id}/comments`, data),
-  getReviews: () => api.get('/forum/reviews'),
-  addReview: (data) => api.post('/forum/reviews', data),
-  getCenters: (params) => api.get('/forum/centers', { params }),
-  crawlNews: (count = 3) => api.post('/forum/crawl', { count }),
-  getStatus: () => api.get('/forum/status'),
-};
+
 
 export const dictionaryService = {
   search: (params) => api.get('/dictionary/search', { params }),
@@ -452,6 +462,19 @@ export const dictionaryService = {
 
 export const supportService = {
   sendFeedback: (data) => api.post('/support/feedback', data),
+};
+
+export const billingService = {
+  getStatus: async function () {
+    const res = await api.get('/billing/status');
+    if (res && res.data && res.data.success) {
+      applyServerBillingStatus(res.data);
+    }
+    return res;
+  },
+  validateCoupon: function (code, planId) { return api.post('/billing/validate-coupon', { code, planId }); },
+  createOrder: function (data) { return api.post('/billing/create-order', data); },
+  checkOrder: function (orderCode) { return api.get('/billing/order/' + encodeURIComponent(orderCode)); }
 };
 
 export { api };

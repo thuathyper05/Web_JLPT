@@ -24,10 +24,14 @@ yarn-error.log*
 
 # Local Environment Variables
 .env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+.env.*
+!.env.example
+*.key
+*.p12
+*.pfx
+*.jks
+*.dump
+*.backup
 
 # Editor directories and files
 .vscode/*
@@ -38,3 +42,6 @@ yarn-error.log*
 *.njsproj
 *.sln
 *.sw?
+
+# Locally managed learning materials
+backend/runtime/

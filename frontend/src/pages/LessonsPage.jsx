@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
-import { vocabService, lessonService, speakJapanese } from '../services/api';
+import { vocabService, lessonService, grammarService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
 import FuriganaWord from '../components/FuriganaWord';
+import LessonPicker from '../components/LessonPicker';
 import {
   BookOpen,
   Volume2,
@@ -19,19 +20,51 @@ import {
   AlertCircle
 } from 'lucide-react';
 
+function sourceExample(text, annotated) {
+  return (annotated || text).split(/(\{[^{}]+\|[^{}]+\})/).map((part, index) => {
+    const ruby = /^\{([^{}]+)\|([^{}]+)\}$/.exec(part);
+    return ruby ? <ruby key={index}>{ruby[1]}<rt>{ruby[2]}</rt></ruby> : part;
+  });
+}
+
 export default function LessonsPage() {
   const { currentLevel, selectedLesson, setSelectedLesson, setActiveTab, recordWordProgress, askAi, guestProgress } = useApp();
 
-  const [lessonInfo, setLessonInfo] = useState(null);
   const [lessonsList, setLessonsList] = useState([]);
   const [vocabularies, setVocabularies] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [viewMode, setViewMode] = useState('single'); // 'single' | 'list'
   const [loading, setLoading] = useState(true);
+  const [allLessons, setAllLessons] = useState(false);
+  const [vocabError, setVocabError] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [listPage, setListPage] = useState(1);
   const [favorites, setFavorites] = useState({});
+  const [grammar, setGrammar] = useState(null);
 
   const activeLevel = currentLevel || 'N5';
+  const levelLessons = lessonsList.filter(lesson => lesson.level === activeLevel);
+  const autoAdvance = useRef(null);
+
+  function selectLesson(value) {
+    if (value === (allLessons ? 'all' : selectedLesson)) return;
+    sounds.playFlip();
+    clearTimeout(autoAdvance.current);
+    setSearchQuery('');
+    setLoading(true);
+    setAllLessons(value === 'all');
+    if (value === 'all') setViewMode('list');
+    else setSelectedLesson(value);
+  }
+
+  useEffect(() => {
+    let active = true;
+    setGrammar(null);
+    grammarService.getGrammar({ level: activeLevel })
+      .then(({ data }) => { if (active) setGrammar(data.data); })
+      .catch(() => { if (active) setGrammar([]); });
+    return () => { active = false; };
+  }, [activeLevel]);
 
   // Fetch all lessons for active level
   useEffect(() => {
@@ -61,20 +94,25 @@ export default function LessonsPage() {
   useEffect(() => {
     let isMounted = true;
     const fetchData = async () => {
-      if (!selectedLesson) return;
+      if (!allLessons && !selectedLesson) return;
       setLoading(true);
+      setVocabError(false);
       try {
-        const [lRes, vRes] = await Promise.all([
-          lessonService.getLesson(selectedLesson, { level: activeLevel }),
-          vocabService.getVocabularies({ lesson: selectedLesson, level: activeLevel })
-        ]);
+        const vRes = await vocabService.getVocabularies({
+          lesson: allLessons ? undefined : selectedLesson,
+          level: activeLevel
+        });
         if (isMounted) {
-          setLessonInfo(lRes.data || null);
           const vList = Array.isArray(vRes.data?.data) ? vRes.data.data : [];
           setVocabularies(vList);
           setCurrentIndex(0);
+          setListPage(1);
         }
       } catch (err) {
+        if (isMounted) {
+          setVocabularies([]);
+          setVocabError(true);
+        }
         console.error('Fetch lesson error:', err);
       } finally {
         if (isMounted) setLoading(false);
@@ -82,8 +120,11 @@ export default function LessonsPage() {
     };
 
     fetchData();
-    return () => { isMounted = false; };
-  }, [selectedLesson, activeLevel]);
+    return () => {
+      isMounted = false;
+      clearTimeout(autoAdvance.current);
+    };
+  }, [selectedLesson, activeLevel, allLessons]);
 
   const currentWord = vocabularies[currentIndex] || vocabularies[0] || null;
 
@@ -113,8 +154,9 @@ export default function LessonsPage() {
 
     // Auto advance
     if (currentIndex < vocabularies.length - 1) {
-      setTimeout(() => {
-        setCurrentIndex((prev) => prev + 1);
+      clearTimeout(autoAdvance.current);
+      autoAdvance.current = setTimeout(() => {
+        setCurrentIndex(prev => Math.min(prev + 1, vocabularies.length - 1));
       }, 250);
     }
   };
@@ -135,17 +177,20 @@ export default function LessonsPage() {
       (v.vietnamese && v.vietnamese.toLowerCase().includes(q))
     );
   });
+  const listPageSize = 60;
+  const pageCount = Math.max(1, Math.ceil(filteredList.length / listPageSize));
+  const pageOffset = (listPage - 1) * listPageSize;
 
   return (
     <div className="space-y-4 sm:space-y-5 max-w-5xl mx-auto pb-16 page-reveal">
       {/* ── 1. HEADER ĐỒNG BỘ MẪU ẢNH 3 ── */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="min-w-0">
-          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight truncate mb-0">
-            Bài {selectedLesson}: {lessonInfo?.title || 'Từ vựng & Mẫu câu'}
+          <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight break-words mb-0">
+            {allLessons ? 'Tất cả từ vựng' : `Bài ${selectedLesson}: ${levelLessons.find(lesson => lesson.lesson_number === selectedLesson)?.title || 'Từ vựng & Mẫu câu'}`}
           </h1>
           <p className="text-xs text-slate-500 mt-0.5 mb-0">
-            JLPT {activeLevel} | {vocabularies.length} từ vựng trọng tâm
+            JLPT {activeLevel} · {levelLessons.length} bài · {vocabularies.length.toLocaleString('vi-VN')} mục đang mở
           </p>
         </div>
 
@@ -170,55 +215,59 @@ export default function LessonsPage() {
       </div>
 
       {/* Thanh chọn bài & chế độ xem gọn */}
-      <div className="ui-card p-3 sm:p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-        <select
-          aria-label="Chọn bài học"
-          value={selectedLesson}
-          onChange={function (e) {
-            sounds.playFlip();
-            setSelectedLesson(parseInt(e.target.value, 10));
-          }}
-          className="min-h-[36px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50/70 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 cursor-pointer max-w-full sm:max-w-sm truncate"
-        >
-          {lessonsList.length > 0 ? (
-            lessonsList.map(function (l) {
-              return (
-                <option key={l.lesson_number} value={l.lesson_number}>
-                  Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title} ({l.vocab_count || 0} từ)
-                </option>
-              );
-            })
-          ) : (
-            <option value={selectedLesson}>
-              Bài {selectedLesson < 10 ? `0${selectedLesson}` : selectedLesson}
-            </option>
-          )}
-        </select>
-
-        <div className="ui-seg-group">
-          <button
-            type="button"
-            onClick={function () { sounds.playFlip(); setViewMode('single'); }}
-            className={viewMode === 'single' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
-          >
-            Từng từ
-          </button>
-          <button
-            type="button"
-            onClick={function () { sounds.playFlip(); setViewMode('list'); }}
-            className={viewMode === 'list' ? 'ui-seg-btn-active' : 'ui-seg-btn'}
-          >
-            Danh sách
-          </button>
+      <div className="ui-card grid gap-3 p-3 sm:p-3.5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+        <LessonPicker
+          key={activeLevel}
+          level={activeLevel}
+          lessons={levelLessons}
+          selected={allLessons ? 'all' : selectedLesson}
+          onSelect={selectLesson}
+          allLabel="Tất cả từ vựng"
+        />
+        <div role="group" aria-label="Cách xem từ vựng"
+          className="grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 sm:w-auto">
+          {[['single', 'Từng từ', BookOpen], ['list', 'Danh sách', List]].map(([mode, label, Icon]) => (
+            <button type="button" key={mode} aria-pressed={viewMode === mode}
+              onClick={() => { sounds.playFlip(); setViewMode(mode); }}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold text-slate-600 hover:text-rose-700 aria-pressed:bg-white aria-pressed:text-rose-800 aria-pressed:shadow-sm">
+              <Icon size={15} aria-hidden="true" /> {label}
+            </button>
+          ))}
         </div>
       </div>
 
       {/* ── 2. LOADING STATE ── */}
+      <details className="ui-card p-3 sm:p-3.5">
+        <summary className="cursor-pointer text-xs font-bold text-slate-800">
+          Ngữ pháp JLPT {activeLevel}{grammar?.length ? ' (' + grammar.length + ')' : ''}
+        </summary>
+        <div className="mt-2 divide-y divide-slate-100">
+          {grammar === null && <p className="text-xs text-slate-500">Đang tải ngữ pháp…</p>}
+          {grammar?.length === 0 && <p role="alert" className="text-xs text-slate-500">Chưa tải được ngữ pháp.</p>}
+          {grammar?.map(point => (
+            <details key={point.id} className="py-2 text-sm">
+              <summary className="cursor-pointer font-semibold">
+                <span lang="ja">{point.title}</span> · {point.meaning}
+              </summary>
+              <div className="mt-2 space-y-1 pl-4 text-xs text-slate-600">
+                {point.romaji && <p>{point.romaji}</p>}
+                {point.structure && <p>{point.structure}</p>}
+                {point.usage_notes && <p>{point.usage_notes}</p>}
+                {point.example_ja && <p className="font-jp" lang="ja">{sourceExample(point.example_ja, point.example_furigana)}</p>}
+                {point.example_vi && <p>{point.example_vi}</p>}
+                {point.tags && <p>{point.tags}</p>}
+              </div>
+            </details>
+          ))}
+        </div>
+      </details>
       {loading ? (
         <div className="py-20 text-center bg-white rounded-3xl border border-pink-100 shadow-sm space-y-3">
           <div className="w-10 h-10 border-4 border-pink-200 border-t-pink-600 rounded-full animate-spin mx-auto" />
           <p className="text-xs font-bold text-slate-500">Đang tải giáo trình và từ vựng cấp độ {activeLevel}...</p>
         </div>
+      ) : vocabError ? (
+        <p className="study-notice" role="alert">Chưa tải được từ vựng. Hãy tải lại trang hoặc chọn lại bài.</p>
       ) : vocabularies.length === 0 ? (
         <div className="p-12 text-center bg-white rounded-3xl border border-pink-100 shadow-sm space-y-4">
           <AlertCircle size={36} className="mx-auto text-pink-500" />
@@ -229,7 +278,7 @@ export default function LessonsPage() {
           {lessonsList.length > 0 && (
             <button
               type="button"
-              onClick={() => setSelectedLesson(lessonsList[0].lesson_number)}
+              onClick={() => selectLesson(lessonsList[0].lesson_number)}
               className="px-5 py-2.5 rounded-2xl bg-pink-600 text-white font-bold text-xs shadow-lotus hover:bg-pink-700 transition-colors"
             >
               Học Bài {lessonsList[0].lesson_number}: {lessonsList[0].title}
@@ -269,7 +318,7 @@ export default function LessonsPage() {
                 <div className="relative z-10 flex justify-between items-center">
                   <div className="flex items-center gap-2">
                     <span className="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200/80 font-extrabold text-[11px]">
-                      Bài {selectedLesson} / Từ #{currentIndex + 1}
+                      {currentWord.lesson_number ? 'Bài ' + currentWord.lesson_number : 'Từ vựng bổ sung'} / Từ #{currentIndex + 1}
                     </span>
                     {currentWord && guestProgress && guestProgress[currentWord.id] ? (
                       <span className={`px-2 py-0.5 rounded-lg text-[10.5px] font-bold border ${
@@ -342,6 +391,10 @@ export default function LessonsPage() {
                 {/* Meaning Box */}
                 <div className="relative z-10 p-4 rounded-2xl bg-white/95 border border-pink-100 shadow-2xs font-bold text-slate-800 text-base max-w-md mx-auto">
                   {currentWord.clean_vietnamese || currentWord.vietnamese}
+                  <div className="mt-2 space-y-1 text-xs font-normal text-slate-600">
+                    {currentWord.example_jp && <p lang="ja">{sourceExample(currentWord.example_jp, currentWord.example_furigana)}</p>}
+                    {currentWord.example_vi && <p>{currentWord.example_vi}</p>}
+                  </div>
                 </div>
 
                 {/* Evaluation Actions */}
@@ -410,14 +463,15 @@ export default function LessonsPage() {
                   type="text"
                   placeholder="Tìm từ vựng, kana, nghĩa..."
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={(e) => { setSearchQuery(e.target.value); setListPage(1); }}
                   className="w-full pl-10 pr-4 py-2 rounded-xl border border-pink-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500"
                 />
               </div>
 
               {/* Words List with Status and Quick Ratings */}
               <div className="divide-y divide-pink-50 overflow-hidden">
-                {filteredList.map(function (item, idx) {
+                {filteredList.slice(pageOffset, pageOffset + listPageSize).map(function (item, index) {
+                  const idx = pageOffset + index;
                   const itemProgress = guestProgress ? guestProgress[item.id] : null;
                   const itemStatus = itemProgress ? (typeof itemProgress === 'object' ? itemProgress.status : itemProgress) : null;
                   const isMastered = itemStatus === 'mastered';
@@ -519,6 +573,14 @@ export default function LessonsPage() {
                   );
                 })}
               </div>
+              {filteredList.length === 0 && <p className="text-sm text-slate-500">Không tìm thấy từ phù hợp.</p>}
+              {pageCount > 1 && (
+                <nav aria-label="Trang từ vựng" className="flex items-center justify-between gap-2 text-xs">
+                  <button type="button" className="study-action" disabled={listPage === 1} onClick={() => setListPage(page => page - 1)}>Trang trước</button>
+                  <span aria-live="polite">{listPage}/{pageCount} · {filteredList.length.toLocaleString('vi-VN')} mục</span>
+                  <button type="button" className="study-action" disabled={listPage === pageCount} onClick={() => setListPage(page => page + 1)}>Trang sau</button>
+                </nav>
+              )}
             </div>
           )}
         </>

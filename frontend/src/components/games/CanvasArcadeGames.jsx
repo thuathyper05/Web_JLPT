@@ -394,7 +394,12 @@ export default function CanvasArcadeGames({
   });
 
   useEffect(function () {
-    stateRef.current.paused = Boolean(paused);
+    const game = stateRef.current;
+    game.paused = Boolean(paused);
+    if (paused) {
+      game.keys = {};
+      game.isPointerDown = false;
+    }
   }, [paused]);
 
   useEffect(function () {
@@ -411,22 +416,16 @@ export default function CanvasArcadeGames({
 
   useEffect(function () {
     if (!started || paused || playMode !== 'challenge') return;
-    const iv = setInterval(function () {
-      setTimeLeft(function (prev) {
-        if (prev <= 1) {
-          clearInterval(iv);
-          const s = stateRef.current;
-          if (s.running) {
-            s.running = false;
-            onLose(stage, 0, s.score, s.mistakes);
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return function () { clearInterval(iv); };
+    const timer = setInterval(() => setTimeLeft(time => Math.max(0, time - 1)), 1000);
+    return () => clearInterval(timer);
   }, [started, paused, playMode, stage]);
+
+  useEffect(function () {
+    const gameState = stateRef.current;
+    if (!started || paused || playMode !== 'challenge' || timeLeft !== 0 || !gameState.running) return;
+    gameState.running = false;
+    onLose(stage, 0, gameState.score, gameState.mistakes);
+  }, [started, paused, playMode, stage, timeLeft, onLose]);
 
   function refreshSpaceHints() {
     const s = stateRef.current;
@@ -816,9 +815,10 @@ export default function CanvasArcadeGames({
   useEffect(function () {
     if (!started || gameId === 'space') return;
     function onKeyDown(e) {
+      if (e.target?.closest?.('input, textarea, select, [contenteditable=true]')) return;
       const s = stateRef.current;
-      s.keys[e.key] = true;
       if (!s.running || s.paused) return;
+      s.keys[e.key] = true;
 
       if (gameId === 'surf') {
         const laneCenters = [W * 0.2, W * 0.5, W * 0.8];
@@ -853,9 +853,21 @@ export default function CanvasArcadeGames({
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     const ctx = canvas.getContext('2d');
+    if (!ctx) return;
     let rafId = 0;
 
-    function loop() {
+    // Game movement is authored in 60 Hz steps.
+    const frameDuration = 1000 / 60;
+    let lastFrame;
+    function loop(now) {
+      rafId = requestAnimationFrame(loop);
+      if (lastFrame !== undefined) {
+        const elapsed = now - lastFrame;
+        if (elapsed < frameDuration - 0.2) return;
+        lastFrame = now - Math.max(0, elapsed - frameDuration) % frameDuration;
+      } else {
+        lastFrame = now;
+      }
       const s = stateRef.current;
       const active = s.running && !s.paused;
       const spd = s.speedMul;
@@ -1779,8 +1791,6 @@ export default function CanvasArcadeGames({
       updateAndDrawParticles(ctx, s.particles);
       updateAndDrawTexts(ctx, s.texts);
       ctx.restore();
-
-      rafId = requestAnimationFrame(loop);
     }
 
     rafId = requestAnimationFrame(loop);
@@ -1824,7 +1834,7 @@ export default function CanvasArcadeGames({
       return;
     }
 
-    if (isMove || gameId === 'space') return;
+    if (gameId === 'space' || (isMove && !(gameId === 'surf' && s.isPointerDown))) return;
 
     if (gameId === 'frog') {
       const dy = pt.y < s.frogY - 35 ? 1 : pt.y > s.frogY + 35 ? -1 : 0;
@@ -1959,25 +1969,27 @@ export default function CanvasArcadeGames({
       {/* Khung Game 2D Canvas 60fps HiDPI — Phát sáng nhẹ khi đạt chuỗi Combo Fever */}
       <div
         className={
-          'relative w-full max-w-4xl mx-auto rounded-2xl overflow-hidden border-2 transition-all duration-300 shadow-lg bg-sky-50 aspect-[800/480] ' +
+          'relative w-full max-w-4xl mx-auto rounded-2xl overflow-hidden border-2 transition-all duration-300 shadow-lg bg-sky-50 ' +
+          (started ? 'aspect-[800/480] ' : 'sm:aspect-[800/480] ') +
           (combo >= 3 ? 'border-amber-400 ring-4 ring-amber-200/60' : 'border-slate-200')
         }
       >
         <canvas
           ref={canvasRef}
           onPointerDown={function (e) {
+            if (!e.isPrimary) return;
             stateRef.current.isPointerDown = true;
+            e.currentTarget.setPointerCapture(e.pointerId);
             handleCanvasInteract(e.clientX, e.clientY, false);
           }}
-          onPointerMove={function (e) { handleCanvasInteract(e.clientX, e.clientY, true); }}
-          onPointerUp={function () { stateRef.current.isPointerDown = false; }}
-          onPointerLeave={function () { stateRef.current.isPointerDown = false; }}
-          className="w-full h-full block touch-none cursor-crosshair select-none"
+          onPointerMove={function (e) { if (e.isPrimary) handleCanvasInteract(e.clientX, e.clientY, true); }}
+          onLostPointerCapture={function () { stateRef.current.isPointerDown = false; }}
+          className={'w-full h-full touch-none cursor-crosshair select-none ' + (started ? 'block' : 'hidden sm:block')}
         />
 
         {!started && (
           <div
-            className="absolute inset-0 flex flex-col items-center justify-center gap-3.5 p-4 sm:p-6 text-center overflow-y-auto"
+            className="flex flex-col items-center justify-center gap-3 p-4 text-center sm:absolute sm:inset-0 sm:overflow-y-auto sm:p-6"
             style={{ background: 'linear-gradient(145deg, #fff5f8 0%, #ffffff 48%, #f0f9ff 100%)' }}
           >
             <div className="w-36 sm:w-44 aspect-[18/11] rounded-2xl overflow-hidden border border-pink-200/80 shadow-sm bg-white shrink-0">
@@ -2044,7 +2056,7 @@ export default function CanvasArcadeGames({
               onChange={function (e) { handleSpaceInputChange(e.target.value); }}
               placeholder="Gõ nghĩa tiếng Việt (ví dụ: truong hoc, giao vien) để bắn phá thiên thạch..."
               autoComplete="off"
-              className="flex-1 min-h-[46px] px-4 rounded-xl bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 focus:bg-white text-sm font-bold text-slate-900 outline-none transition-all"
+              className="min-w-0 flex-1 min-h-[46px] px-3 rounded-xl bg-slate-50 border-2 border-indigo-200 focus:border-indigo-500 focus:bg-white text-base font-bold text-slate-900 outline-none transition-all sm:px-4 sm:text-sm"
             />
             <button
               type="submit"
@@ -2080,7 +2092,7 @@ export default function CanvasArcadeGames({
 
       {/* Điều khiển nhanh trên Mobile */}
       {started && (gameId === 'frog' || gameId === 'surf') && (
-        <div className="flex items-center justify-center gap-2 sm:hidden">
+        <div className="grid grid-cols-2 gap-2 sm:hidden [&>button]:min-h-12 [&>button]:rounded-lg [&>button]:touch-manipulation">
           {gameId === 'frog' ? (
             <>
               <button type="button" onClick={function () { moveFrog(-1, 0); }} className="min-h-[42px] px-4 bg-white border border-slate-200 font-bold text-xs text-slate-700">Trái</button>

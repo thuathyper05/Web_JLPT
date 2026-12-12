@@ -1,9 +1,11 @@
 const jwt = require('jsonwebtoken');
+const bcrypt = require('bcryptjs');
 const db = require('../db');
+const { prepareFeedbackTable, localFeedbackEnabled, listLocalFeedback, updateLocalFeedback } = require('./supportFeedback');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'hyper_nihongohub_secret_2026';
-const ADMIN_EMAIL = 'thuathyperig05@gmail.com';
-const ADMIN_PASS = 'Thuatnguyen1204@@@';
+const JWT_SECRET = require('./authConfig');
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const ADMIN_PASSWORD_HASH = process.env.ADMIN_PASSWORD_HASH || '';
 
 /**
  * Parses user agent string into device type, OS, and browser
@@ -61,7 +63,7 @@ function parseUserAgent(ua = '') {
  * Universal Activity Logging Engine
  * Records user agent, IP address, exact time, device, action, and meta parameters
  */
-async function logActivity(req, action, details = {}, userId = null, userEmail = null, userName = null) {
+async function logActivity(req, action, details = {}, userId = null, userEmail = null, userName = null, { login = false } = {}) {
   try {
     const rawIp = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '127.0.0.1';
     const ip = rawIp.split(',')[0].trim();
@@ -80,7 +82,7 @@ async function logActivity(req, action, details = {}, userId = null, userEmail =
       );
 
       // Update user table last device and IP if authenticated user
-      if (finalUserId) {
+      if (login && finalUserId) {
         await db.pool.query(
           `UPDATE users SET last_login_at = NOW(), last_ip = $1, last_device = $2 WHERE id = $3`,
           [ip, `${deviceType} · ${osName} (${browserName})`, finalUserId]
@@ -102,7 +104,7 @@ function requireAdmin(req, res, next) {
     return res.status(401).json({ success: false, message: 'Yêu cầu token xác thực quyền quản trị.' });
   }
 
-  jwt.verify(token, JWT_SECRET, (err, decoded) => {
+  jwt.verify(token, JWT_SECRET, { audience: 'hyper-admin', algorithms: ['HS256'] }, (err, decoded) => {
     if (err || !decoded) {
       return res.status(403).json({ success: false, message: 'Phiên làm việc quản trị đã hết hạn hoặc không hợp lệ.' });
     }
@@ -117,38 +119,25 @@ function requireAdmin(req, res, next) {
 /**
  * Registers all Admin Routes to Express App
  */
-function registerAdminRoutes(app) {
+function isConfiguredAdminEmail(email) {
+  return Boolean(ADMIN_EMAIL) && typeof email === 'string' && email.trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+async function loginAdmin(req, res) {
+  const { email, password } = req.body || {};
+  if (!isConfiguredAdminEmail(email) || !ADMIN_PASSWORD_HASH || typeof password !== 'string' ||
+      !(await bcrypt.compare(password, ADMIN_PASSWORD_HASH))) {
+    return res.status(401).json({ success: false, message: 'Email hoặc mật khẩu không chính xác.' });
+  }
+  const user = { email: ADMIN_EMAIL, username: 'Quản trị viên', role: 'superadmin', isAdmin: true };
+  const token = jwt.sign(user, JWT_SECRET, { audience: 'hyper-admin', expiresIn: '7d' });
+  await logActivity(req, 'Đăng nhập quản trị thành công', { role: user.role }, null, user.email, user.username);
+  return res.json({ success: true, token, user, redirectTo: '/admin' });
+}
+
+function registerAdminRoutes(app, { getUsersInMemory, findMemoryUser, getUserPlan } = {}) {
   // 1. Admin Authentication Login
-  app.post('/api/admin/login', async (req, res) => {
-    const { email, password } = req.body;
-    const cleanEmail = (email || '').trim().toLowerCase();
-
-    if (cleanEmail !== ADMIN_EMAIL.toLowerCase() || password !== ADMIN_PASS) {
-      await logActivity(req, 'Đăng nhập Quản Trị thất bại', { attemptEmail: cleanEmail }, null, cleanEmail, 'Xâm nhập trái phép');
-      return res.status(401).json({
-        success: false,
-        message: 'Tài khoản hoặc mật khẩu quản trị không chính xác.'
-      });
-    }
-
-    const adminUser = {
-      id: 32,
-      email: ADMIN_EMAIL,
-      username: 'Quản Trị Viên Tối Cao',
-      role: 'superadmin',
-      isAdmin: true
-    };
-
-    const adminToken = jwt.sign(adminUser, JWT_SECRET, { expiresIn: '7d' });
-    await logActivity(req, 'Đăng nhập Quản Trị thành công', { role: 'superadmin' }, adminUser.id, adminUser.email, adminUser.username);
-
-    return res.json({
-      success: true,
-      message: 'Xác thực Quản trị viên thành công! Chào mừng Quản Trị Viên Tối Cao.',
-      token: adminToken,
-      user: adminUser
-    });
-  });
+  app.post('/api/admin/login', loginAdmin);
 
   // 2. Admin Check Token / Profile
   app.get('/api/admin/me', requireAdmin, (req, res) => {
@@ -161,17 +150,18 @@ function registerAdminRoutes(app) {
   // 3. System Statistics Overview
   app.get('/api/admin/stats', requireAdmin, async (req, res) => {
     try {
-      let totalUsers = 0;
+      let totalUsers = getUsersInMemory?.().length || 0;
       let activeToday = 0;
-      let totalVocabs = 9584;
-      let totalKanji = 607;
-      let totalGrammar = 276;
-      let totalLessons = 130;
+      let totalVocabs = db.data.lessons.length;
+      let totalKanji = db.data.kanji.length;
+      let totalGrammar = db.data.grammar.length;
+      let totalLessons = db.data.lessonList.length;
       let totalFeedbacks = 0;
       let pendingFeedbacks = 0;
       let totalActivities = 0;
 
       if (db.pool && db.isDbConnected()) {
+        await prepareFeedbackTable(db.pool);
         const uRes = await db.pool.query('SELECT COUNT(*)::int as count FROM users');
         totalUsers = uRes.rows[0].count;
 
@@ -219,11 +209,22 @@ function registerAdminRoutes(app) {
   // 4. User Accounts Management (List with activity & status)
   app.get('/api/admin/users', requireAdmin, async (req, res) => {
     try {
-      const q = (req.query.q || '').trim().toLowerCase();
+      res.setHeader('Cache-Control', 'private, no-store');
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+      const attachPlan = user => ({ ...user, subscription: getUserPlan?.(user) });
+      if (!db.isDbConnected()) {
+        if (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER) {
+          return res.status(503).json({ success: false, message: 'Chưa kết nối được cơ sở dữ liệu người dùng.' });
+        }
+        const users = (getUsersInMemory?.() || [])
+          .filter(user => (user.username + ' ' + user.email).toLowerCase().includes(q))
+          .map(attachPlan);
+        return res.json({ success: true, users, source: 'memory' });
+      }
       let queryText = `
         SELECT 
           u.id, u.username, u.email, u.role, u.auth_provider, u.avatar_url, 
-          COALESCE(u.status, 'active') as status,
+          COALESCE(u.status, 'active') as status, u.lock_reason,
           u.last_login_at, u.last_ip, u.last_device, u.created_at,
           COALESCE(g.total_xp, 0) as total_xp,
           COALESCE(g.current_streak, 0) as current_streak,
@@ -239,12 +240,13 @@ function registerAdminRoutes(app) {
         queryText += ` AND (LOWER(u.username) LIKE $${params.length} OR LOWER(u.email) LIKE $${params.length})`;
       }
 
-      queryText += ' ORDER BY u.id DESC LIMIT 100';
+      queryText += ' ORDER BY u.id DESC';
 
       const result = await db.pool.query(queryText, params);
       res.json({
         success: true,
-        users: result.rows
+        users: result.rows.map(attachPlan),
+        source: 'database'
       });
     } catch (err) {
       res.status(500).json({ success: false, message: err.message });
@@ -254,26 +256,44 @@ function registerAdminRoutes(app) {
   // 5. Ban / Unban User Account
   app.post('/api/admin/users/:id/ban', requireAdmin, async (req, res) => {
     try {
-      const userId = parseInt(req.params.id, 10);
-      const userRes = await db.pool.query('SELECT id, email, status FROM users WHERE id = $1', [userId]);
-      if (userRes.rows.length === 0) {
+      const userId = Number(req.params.id);
+      const { status: newStatus, reason } = req.body || {};
+      const lockReason = typeof reason === 'string' ? reason.trim() : '';
+      if (!Number.isSafeInteger(userId) || userId < 1 || userId > 2147483647 ||
+          !['active', 'banned'].includes(newStatus) ||
+          (newStatus === 'banned' && (!lockReason || lockReason.length > 500))) {
+        return res.status(400).json({ success: false, message: 'Chọn trạng thái hợp lệ và nhập lý do khóa từ 1 đến 500 ký tự.' });
+      }
+      const connected = db.isDbConnected();
+      if (!connected && (db.pool || process.env.NODE_ENV === 'production' || process.env.RENDER)) {
+        return res.status(503).json({ success: false, message: 'Chưa kết nối được cơ sở dữ liệu tài khoản.' });
+      }
+      const target = connected
+        ? (await db.pool.query('SELECT id, email, role FROM users WHERE id = $1', [userId])).rows[0]
+        : findMemoryUser?.(userId);
+      if (!target) {
         return res.status(404).json({ success: false, message: 'Không tìm thấy người dùng này.' });
       }
 
-      const target = userRes.rows[0];
-      if (target.email === ADMIN_EMAIL) {
+      if (isConfiguredAdminEmail(target.email) || ['admin', 'superadmin'].includes(target.role)) {
         return res.status(400).json({ success: false, message: 'Không thể khóa tài khoản Quản Trị Viên Tối Cao.' });
       }
 
-      const newStatus = target.status === 'banned' ? 'active' : 'banned';
-      await db.pool.query('UPDATE users SET status = $1 WHERE id = $2', [newStatus, userId]);
+      const savedReason = newStatus === 'banned' ? lockReason : null;
+      if (connected) {
+        const result = await db.pool.query('UPDATE users SET status = $1, lock_reason = $2 WHERE id = $3', [newStatus, savedReason, userId]);
+        if (!result.rowCount) return res.status(404).json({ success: false, message: 'Tài khoản không còn tồn tại.' });
+      } else {
+        Object.assign(target, { status: newStatus, lock_reason: savedReason });
+      }
 
       await logActivity(req, newStatus === 'banned' ? 'Khóa tài khoản khách hàng' : 'Mở khóa tài khoản khách hàng', { targetUserId: userId, targetEmail: target.email });
 
       res.json({
         success: true,
         message: newStatus === 'banned' ? 'Đã khóa tài khoản người dùng thành công.' : 'Đã mở khóa tài khoản thành công.',
-        status: newStatus
+        status: newStatus,
+        lock_reason: savedReason
       });
     } catch (err) {
       res.status(500).json({ success: false, message: err.message });
@@ -326,8 +346,11 @@ function registerAdminRoutes(app) {
         queryText += ` AND action = $${params.length}`;
       }
 
-      params.push(Math.min(200, Math.max(1, parseInt(limit, 10) || 100)));
-      queryText += ` ORDER BY created_at DESC LIMIT $${params.length}`;
+      queryText += ' ORDER BY created_at DESC, id DESC';
+      if (req.query.all !== '1') {
+        params.push(Math.min(200, Math.max(1, parseInt(limit, 10) || 100)));
+        queryText += ' LIMIT $' + params.length;
+      }
 
       const result = await db.pool.query(queryText, params);
       res.json({
@@ -342,6 +365,12 @@ function registerAdminRoutes(app) {
   // 8. Support Feedbacks Management
   app.get('/api/admin/feedbacks', requireAdmin, async (req, res) => {
     try {
+      if (!db.isDbConnected()) {
+        if (!localFeedbackEnabled()) return res.status(503).json({ success: false, message: 'Kho phản hồi chưa kết nối.' });
+        const rows = await listLocalFeedback();
+        return res.json({ success: true, feedbacks: req.query.all === '1' ? rows : rows.slice(0, 100) });
+      }
+      await prepareFeedbackTable(db.pool);
       const result = await db.pool.query(`
         SELECT 
           id, 
@@ -353,7 +382,7 @@ function registerAdminRoutes(app) {
           created_at
         FROM support_feedbacks
         ORDER BY created_at DESC
-        LIMIT 100
+        ${req.query.all === '1' ? '' : 'LIMIT 100'}
       `);
 
       res.json({
@@ -371,10 +400,19 @@ function registerAdminRoutes(app) {
       const feedbackId = parseInt(req.params.id, 10);
       const { status, reply } = req.body;
 
-      await db.pool.query(
-        'UPDATE support_feedbacks SET status = $1, admin_reply = $2 WHERE id = $3',
-        [status || 'resolved', reply || null, feedbackId]
-      );
+      if (!db.isDbConnected()) {
+        if (!localFeedbackEnabled()) return res.status(503).json({ success: false, message: 'Kho phản hồi chưa kết nối.' });
+        if (!await updateLocalFeedback(req.params.id, status || 'resolved', reply || null)) {
+          return res.status(404).json({ success: false, message: 'Không tìm thấy phản hồi.' });
+        }
+      } else {
+        await prepareFeedbackTable(db.pool);
+        const result = await db.pool.query(
+          'UPDATE support_feedbacks SET status = $1, admin_reply = $2 WHERE id = $3',
+          [status || 'resolved', reply || null, feedbackId]
+        );
+        if (!result.rowCount) return res.status(404).json({ success: false, message: 'Không tìm thấy phản hồi.' });
+      }
 
       await logActivity(req, 'Xử lý phản hồi hỗ trợ khách hàng', { feedbackId, status });
 
@@ -459,5 +497,8 @@ function registerAdminRoutes(app) {
 module.exports = {
   logActivity,
   registerAdminRoutes,
+  requireAdmin,
+  isConfiguredAdminEmail,
+  loginAdmin,
   parseUserAgent
 };

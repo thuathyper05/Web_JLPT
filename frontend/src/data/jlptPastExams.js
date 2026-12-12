@@ -2,6 +2,7 @@
 // Đúng 100% quy chuẩn thời gian, số phần thi, tên 問題 (Mondai), cấu trúc điểm liệt & điểm đỗ của từng cấp N5 - N1
 // Nguồn chuẩn hóa theo Official Practice Workbook (公式問題集) & các kỳ thi chính thức JLPT
 // ZERO ARROWS RULE: Tuyệt đối không dùng ký tự mũi tên
+import { EXTRA_OFFICIAL_BANKS } from './jlptN4N1Extra.js';
 
 export const JLPT_OFFICIAL_SPECS = {
   N5: {
@@ -459,12 +460,16 @@ export function buildOfficialJlptExam(level, sessionId) {
   const lvl = OFFICIAL_BANKS[level] ? level : 'N5';
   const spec = JLPT_OFFICIAL_SPECS[lvl];
   const bank = OFFICIAL_BANKS[lvl];
+  const extra = EXTRA_OFFICIAL_BANKS[lvl] || {};
+  const extraGrammar = (extra.grammar || []).filter(function (q) { return q.scoreGroup !== 'read'; });
+  const extraReading = (extra.grammar || []).filter(function (q) { return q.scoreGroup === 'read'; });
   const sessionIdx = Math.max(0, EXAM_SESSIONS.findIndex(function (s) { return s.id === sessionId; }));
+  const foundSession = EXAM_SESSIONS[sessionIdx] || EXAM_SESSIONS[0];
 
-  const vocabItems = rotateArray(bank.vocab, sessionIdx);
-  const grammarItems = rotateArray(bank.grammar, sessionIdx);
-  const readingItems = rotateArray(bank.reading, sessionIdx);
-  const listeningItems = rotateArray(bank.listening, sessionIdx);
+  const vocabItems = rotateArray((bank.vocab || []).concat(extra.vocab || []), sessionIdx);
+  const grammarItems = rotateArray((bank.grammar || []).concat(extraGrammar), sessionIdx);
+  const readingItems = rotateArray((bank.reading || []).concat(extraReading), sessionIdx);
+  const listeningItems = rotateArray((bank.listening || []).concat(extra.listen || []), sessionIdx);
 
   // Phân bổ chính xác câu hỏi vào đúng từng Phần thi (Sections) chuẩn JLPT theo cấp độ
   const builtSections = spec.sections.map(function (sec) {
@@ -497,7 +502,9 @@ export function buildOfficialJlptExam(level, sessionId) {
 
   return {
     level: lvl,
-    sessionId: sessionId || EXAM_SESSIONS[0].id,
+    sessionId: foundSession.id,
+    sessionCode: foundSession.code,
+    sessionLabel: foundSession.label,
     spec: spec,
     sections: builtSections
   };

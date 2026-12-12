@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import LessonPicker from '../components/LessonPicker';
+import useLessonOptions from '../services/useLessonOptions';
 import { useApp } from '../context/AppContext';
 import { vocabService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -27,6 +29,7 @@ import confetti from 'canvas-confetti';
 
 export default function PracticePage() {
   const { currentLevel, selectedLesson, setSelectedLesson, recordWordProgress, askAi } = useApp();
+  const lessonOptions = useLessonOptions(currentLevel || 'N5');
 
   const [lessonChoice, setLessonChoice] = useState(selectedLesson ? String(selectedLesson) : '1');
   const [viewType, setViewType] = useState('single'); // 'single' (từng từ) | 'sheet' (toàn bài)
@@ -48,6 +51,14 @@ export default function PracticePage() {
   const [sheetResults, setSheetResults] = useState({});
 
   useEffect(() => {
+    if (lessonChoice !== 'all' && lessonOptions.length &&
+        !lessonOptions.some(lesson => lesson.lesson_number === Number(lessonChoice))) {
+      setLessonChoice(String(lessonOptions[0].lesson_number));
+    }
+  }, [lessonChoice, lessonOptions]);
+
+  useEffect(() => {
+    let active = true;
     const fetchWords = async () => {
       setLoading(true);
       try {
@@ -55,6 +66,7 @@ export default function PracticePage() {
           ? { level: currentLevel || 'N5' } 
           : { lesson: parseInt(lessonChoice), level: currentLevel || 'N5' };
         const res = await vocabService.getVocabularies(params);
+        if (!active) return;
         let list = res.data?.data || [];
         setWords(list);
         setCurrentIndex(0);
@@ -64,12 +76,15 @@ export default function PracticePage() {
         setSheetInputs({});
         setSheetResults({});
       } catch (err) {
+        if (!active) return;
+        setWords([]);
         console.error('Fetch practice words error:', err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     fetchWords();
+    return () => { active = false; };
   }, [lessonChoice, currentLevel]);
 
   const currentWord = words[currentIndex];
@@ -203,29 +218,9 @@ export default function PracticePage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          <select
-            value={lessonChoice}
-            onChange={(e) => {
-              sounds.playFlip();
-              setLessonChoice(e.target.value);
-            }}
-            className="min-h-[36px] px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 cursor-pointer shadow-2xs focus:outline-none focus:ring-2 focus:ring-pink-500"
-          >
-            <option value="all">Tất cả bài ({currentLevel || 'N5'})</option>
-            {(currentLevel === 'N4'
-              ? Array.from({ length: 25 }, (_, i) => i + 26)
-              : currentLevel === 'N3'
-              ? Array.from({ length: 20 }, (_, i) => i + 1)
-              : currentLevel === 'N2' || currentLevel === 'N1'
-              ? Array.from({ length: 15 }, (_, i) => i + 1)
-              : Array.from({ length: 25 }, (_, i) => i + 1)
-            ).map((n) => (
-              <option key={n} value={n}>
-                Bài {n < 10 ? `0${n}` : n}
-              </option>
-            ))}
-          </select>
+        <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:max-w-sm">
+          <LessonPicker level={currentLevel || 'N5'} lessons={lessonOptions} selected={lessonChoice === 'all' ? 'all' : Number(lessonChoice)}
+                onSelect={value => { sounds.playFlip(); setLessonChoice(String(value)); }} />
 
           <button
             type="button"

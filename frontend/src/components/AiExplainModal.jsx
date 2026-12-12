@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import AiReply from './AiReply';
 import { createPortal } from 'react-dom';
 import { useApp } from '../context/AppContext';
 import { speakJapanese, speakBilingualText, stopSpeaking, aiService } from '../services/api';
@@ -129,11 +130,11 @@ export default function AiExplainModal() {
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-slate-900/25 backdrop-blur-sm animate-in fade-in duration-200"
+      className="learner-dialog-backdrop fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-5 bg-slate-900/25 backdrop-blur-sm animate-in fade-in duration-200"
       onClick={handleClose}
     >
       <div
-        className="w-full max-w-2xl bg-[#fffdfb] rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] border border-stone-200/90 overflow-hidden flex flex-col max-h-[88vh] animate-in zoom-in-95 duration-200"
+        className="w-full max-w-2xl bg-[#fffdfb] rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] border border-stone-200/90 overflow-hidden flex flex-col max-h-full animate-in zoom-in-95 duration-200"
         onClick={function (e) { e.stopPropagation(); }}
       >
         {/* Dải nhấn mảnh tinh tế phía trên */}
@@ -212,7 +213,7 @@ export default function AiExplainModal() {
         </div>
 
         {/* NỘI DUNG CHÍNH DỊU MẮT, PHÂN CẤP RÕ RÀNG */}
-        <div className="p-5 sm:p-6 overflow-y-auto space-y-4 flex-1">
+        <div className="min-h-0 p-3 sm:p-6 overflow-y-auto overscroll-contain space-y-4 flex-1">
           {(data?.kanji || data?.word || data?.kana) && (
             <div className="p-4 rounded-2xl bg-white border border-stone-200/90 shadow-2xs flex items-center justify-between gap-3">
               <div className="flex items-center gap-3.5 min-w-0 flex-wrap">
@@ -348,7 +349,7 @@ export default function AiExplainModal() {
                               : 'bg-white text-slate-800 border border-stone-200 rounded-bl-sm shadow-2xs'
                           }`}
                         >
-                          {msg.text}
+                          {msg.role === 'ai' ? <AiReply text={msg.text} /> : msg.text}
                         </div>
 
                         {msg.role === 'ai' && (
@@ -375,6 +376,7 @@ export default function AiExplainModal() {
               <form onSubmit={handleSendChat} className="flex gap-2 pt-2">
                 <input
                   type="text"
+                  maxLength={2400}
                   placeholder="Nhập câu hỏi của bạn..."
                   value={userQuery}
                   onChange={function (e) { setUserQuery(e.target.value); }}

@@ -51,6 +51,17 @@ export default function AuthModal() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  useEffect(() => {
+    function showAccountLock(event) {
+      setAuthMode('login');
+      setSuccessMsg('');
+      setError(event.detail);
+      setAuthModalOpen(true);
+    }
+    window.addEventListener('account-locked', showAccountLock);
+    return () => window.removeEventListener('account-locked', showAccountLock);
+  }, [setAuthModalOpen]);
+
   const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '748237463632-r05r0anh0lksjqmcn7uijb2i7cv3r7m6.apps.googleusercontent.com';
   const fbAppId = import.meta.env.VITE_FACEBOOK_APP_ID || '1293450782913049';
 
@@ -159,6 +170,11 @@ export default function AuthModal() {
     try {
       if (authMode === 'login') {
         const res = await authService.login({ email, password });
+        if (res.data?.success && res.data.redirectTo === '/admin' && res.data.user?.isAdmin) {
+          sessionStorage.setItem('hyper_admin_token', res.data.token);
+          window.location.assign('/admin');
+          return;
+        }
         if (res.data?.success) {
           sounds.playCorrect();
           localStorage.setItem('nihongo_token', res.data.token);
@@ -392,9 +408,9 @@ export default function AuthModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-900/30 backdrop-blur-sm animate-in fade-in duration-200">
+    <div className="learner-dialog-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-slate-900/30 backdrop-blur-sm animate-in fade-in duration-200">
       <div
-        className="w-full max-w-4xl bg-[#fffdfb] rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] border border-stone-200/90 overflow-hidden relative flex flex-col md:flex-row max-h-[92vh] overflow-y-auto animate-in zoom-in-95 duration-200"
+        className="w-full max-w-4xl bg-[#fffdfb] rounded-3xl shadow-[0_24px_60px_-15px_rgba(15,23,42,0.22)] border border-stone-200/90 overflow-hidden relative flex flex-col md:flex-row max-h-full overflow-y-auto overscroll-contain animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Close Button */}

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import AiReply from '../components/AiReply';
 import { useApp } from '../context/AppContext';
 import { aiService, speakJapanese, speakBilingualText, stopSpeaking } from '../services/api';
 import FuriganaWord, { FuriganaSentence } from '../components/FuriganaWord';
@@ -296,7 +297,7 @@ export default function AiSenseiPage() {
                           : 'bg-white border border-pink-100 text-slate-800 rounded-tl-none shadow-sm'
                       }`}
                     >
-                      {m.text}
+                      {m.sender === 'ai' ? <AiReply text={m.text} /> : m.text}
                     </div>
 
                     {m.sender === 'ai' && (
@@ -351,6 +352,7 @@ export default function AiSenseiPage() {
             <form onSubmit={handleSendChat} className="p-3.5 bg-white border-t border-pink-100 flex gap-2">
               <input
                 type="text"
+                maxLength={2400}
                 placeholder="Nhập câu hỏi hoặc câu tiếng Nhật cần giải đáp..."
                 value={chatInput}
                 onChange={(e) => setChatInput(e.target.value)}
@@ -432,6 +434,7 @@ export default function AiSenseiPage() {
                 type="text"
                 value={sentenceInput}
                 onChange={(e) => setSentenceInput(e.target.value)}
+                maxLength={2400}
                 placeholder="Ví dụ: 私は 毎日 日本語を 勉強します。"
                 className="flex-1 px-4 py-3 rounded-2xl border border-pink-200 text-sm font-jp font-semibold focus:outline-none focus:ring-2 focus:ring-pink-500 bg-pink-50/20"
               />

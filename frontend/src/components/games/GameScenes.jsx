@@ -1,3 +1,6 @@
+import useRoundTimers from './useRoundTimers';
+import VocabularyChallenge from './VocabularyChallenge';
+import DistinctArcadeGames from './DistinctArcadeGames';
 import React, { useState, useEffect } from 'react';
 import { speakJapanese } from '../../services/api';
 import { sounds } from '../../services/sounds';
@@ -44,8 +47,9 @@ const FALLBACK_VOCAB = [
   { kanji: '電車', clean_kana: 'でんしゃ', vietnamese: 'Tàu điện' }
 ];
 
-const CANVAS_IDS = ['frog', 'surf', 'space', 'balloon', 'ninja', 'mole', 'kana_rain', 'detective'];
-const SKILL_IDS = ['listen_bell', 'particle_bridge', 'verb_dojo', 'grammar_lantern'];
+const CANVAS_IDS = ['frog', 'surf', 'balloon', 'ninja', 'mole', 'kana_rain'];
+const MOVING_IDS = ['space', 'scramble', 'kana_keyboard', 'sound_sequence', 'grammar_lantern', 'detective'];
+const SKILL_IDS = ['listen_bell', 'particle_bridge', 'verb_dojo'];
 
 function shuffle(arr) {
   const c = arr.slice();
@@ -132,7 +136,7 @@ function StageResultCard({ stage, lives, score, highScore, mistakes, onRetry, on
           <span>Chơi lại</span>
         </button>
         {passed && stage < 10 ? (
-          <button type="button" onClick={onNextStage} className="game-btn-pulse flex-1 min-h-[44px] bg-gradient-to-r from-pink-600 to-rose-500 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer">
+          <button type="button" onClick={onNextStage} className="game-btn-pulse flex-1 min-h-[44px] bg-pink-600 text-white text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer">
             <span>Màn {stage + 1}</span>
             <ChevronRight size={14} />
           </button>
@@ -148,6 +152,7 @@ function StageResultCard({ stage, lives, score, highScore, mistakes, onRetry, on
 
 // ── LẬT THẺ TRÍ NHỚ ──
 function MemoryMatchScene({ kanjiPool, stage, paused, restartKey, onPlayingChange, onWin }) {
+  const scheduleRoundAction = useRoundTimers(stage, restartKey, paused);
   const [cards, setCards] = useState([]);
   const [flipped, setFlipped] = useState([]);
   const [matched, setMatched] = useState([]);
@@ -191,19 +196,24 @@ function MemoryMatchScene({ kanjiPool, stage, paused, restartKey, onPlayingChang
       } else {
         sounds.playWrong();
         setMistakes(function (m) { return m + 1; });
-        setTimeout(function () { setFlipped([]); }, 650);
+        scheduleRoundAction(function () { setFlipped([]); }, 650);
       }
     }
   }
 
   return (
-    <div className="rounded-3xl border-2 border-pink-200 bg-gradient-to-br from-pink-50 via-rose-50 to-white p-5 sm:p-8 space-y-5 shadow-lg">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <span className="text-xs font-black text-pink-800 uppercase bg-white border border-pink-200 px-3 py-1 rounded-xl">
-          Lật Thẻ Trí Nhớ ({matched.length}/6 cặp)
-        </span>
-        <span className="text-xs font-bold text-slate-600 bg-white px-3 py-1 border border-pink-100 rounded-xl">
-          Số lần lật sai: {mistakes}
+    <div className="rounded-2xl border border-stone-300 bg-gradient-to-b from-[#fdf9ee] to-[#f4ead4] p-5 sm:p-7 space-y-5 shadow-md">
+      <div className="flex items-center justify-between gap-2 flex-wrap pb-3 border-b border-stone-200">
+        <div className="flex items-center gap-2">
+          <span className="font-jp text-xs font-black text-[#b51f37] px-2 py-0.5 rounded bg-white border border-stone-300">
+            神経衰弱
+          </span>
+          <span className="text-xs sm:text-sm font-extrabold text-[#14274e]">
+            Lật Thẻ Trí Nhớ ({matched.length}/6 cặp)
+          </span>
+        </div>
+        <span className="text-xs font-bold text-stone-600 bg-white px-3 py-1 border border-stone-300 rounded-lg">
+          Lật sai: {mistakes}
         </span>
       </div>
       <div className="grid grid-cols-3 sm:grid-cols-4 gap-3 sm:gap-4 max-w-2xl mx-auto">
@@ -215,22 +225,42 @@ function MemoryMatchScene({ kanjiPool, stage, paused, restartKey, onPlayingChang
               key={card.uid}
               type="button"
               onClick={function () { handleFlip(card); }}
-              className={
-                'h-24 sm:h-28 border-2 flex items-center justify-center p-2 transition-all duration-200 cursor-pointer font-black ' +
-                (isMatched
-                  ? 'bg-emerald-50 border-emerald-400 text-emerald-800'
-                  : isOpen
-                  ? 'bg-white border-pink-500 text-slate-900 shadow-md scale-[1.02]'
-                  : 'bg-gradient-to-br from-pink-500 to-rose-500 border-pink-600 text-white hover:brightness-105 shadow-sm')
-              }
+              style={{ perspective: '800px' }}
+              className="h-24 sm:h-28 w-full cursor-pointer bg-transparent border-0 p-0 focus:outline-none"
             >
-              {isOpen ? (
-                <span className={card.isJp ? 'font-jp text-3xl sm:text-4xl' : 'text-xs sm:text-sm uppercase text-pink-700'}>
-                  {card.text}
-                </span>
-              ) : (
-                <Sparkles size={22} className="text-pink-100" />
-              )}
+              <div
+                style={{
+                  transformStyle: 'preserve-3d',
+                  transform: isOpen ? 'rotateY(180deg)' : 'rotateY(0deg)',
+                  transition: 'transform 0.42s cubic-bezier(0.22, 1, 0.36, 1)'
+                }}
+                className="relative w-full h-full"
+              >
+                {/* Mặt úp: họa tiết thẻ bài Nhật xanh navy viền vàng kim */}
+                <div
+                  style={{ backfaceVisibility: 'hidden' }}
+                  className="absolute inset-0 rounded-xl bg-[#14274e] border-2 border-[#c8a253] shadow-sm flex items-center justify-center p-2 hover:brightness-110"
+                >
+                  <div className="w-full h-full rounded-lg border border-[#e3c67f]/55 flex items-center justify-center">
+                    <span className="font-jp text-xl font-black text-[#e8cf8e]">漢</span>
+                  </div>
+                </div>
+
+                {/* Mặt ngửa: nền giấy kem sắc nét */}
+                <div
+                  style={{ backfaceVisibility: 'hidden', transform: 'rotateY(180deg)' }}
+                  className={
+                    'absolute inset-0 rounded-xl border-2 flex items-center justify-center p-2 shadow-sm ' +
+                    (isMatched
+                      ? 'bg-emerald-50 border-emerald-500 text-emerald-900'
+                      : 'bg-[#fffdf7] border-[#14274e] text-[#14274e]')
+                  }
+                >
+                  <span className={card.isJp ? 'font-jp text-3xl sm:text-4xl font-black' : 'text-xs sm:text-sm font-extrabold uppercase text-center leading-snug'}>
+                    {card.text}
+                  </span>
+                </div>
+              </div>
             </button>
           );
         })}
@@ -240,133 +270,6 @@ function MemoryMatchScene({ kanjiPool, stage, paused, restartKey, onPlayingChang
 }
 
 // ── GHÉP CHỮ KANA ──
-function ScrambleScene({ vocabPool, stage, paused, restartKey, onPlayingChange, onWin, onLose }) {
-  const valid = vocabPool.filter(function (w) {
-    const k = (w.clean_kana || w.kana || '').replace(/[^ぁ-んァ-ンー]/g, '');
-    return k.length >= 2 && k.length <= 6;
-  });
-  const pool = valid.length >= 5 ? valid : FALLBACK_VOCAB;
-  const totalQ = 5;
-  const [qIdx, setQIdx] = useState(0);
-  const [lives, setLives] = useState(3);
-  const [score, setScore] = useState(0);
-  const [word, setWord] = useState(null);
-  const [kana, setKana] = useState('');
-  const [tiles, setTiles] = useState([]);
-  const [pickedIds, setPickedIds] = useState([]);
-  const [state, setState] = useState('playing');
-  const [mistakes, setMistakes] = useState([]);
-
-  function loadRound(idx) {
-    const picked = pool[(stage * 3 + idx * 5) % pool.length];
-    const clean = (picked.clean_kana || picked.kana || 'せんせい').replace(/[^ぁ-んァ-ンー]/g, '');
-    const arr = clean.split('').map(function (c, i) { return { id: idx + '_' + i, char: c }; });
-    const mixed = shuffle(arr);
-    if (mixed.map(function (x) { return x.char; }).join('') === clean && mixed.length > 1) mixed.push(mixed.shift());
-    setWord(picked);
-    setKana(clean);
-    setTiles(mixed);
-    setPickedIds([]);
-    setState('playing');
-  }
-
-  useEffect(function () {
-    setQIdx(0); setLives(3); setScore(0); setMistakes([]);
-    loadRound(0);
-    if (typeof onPlayingChange === 'function') onPlayingChange(true);
-  }, [stage, restartKey]);
-
-  function pickTile(id) {
-    if (paused || state !== 'playing' || pickedIds.indexOf(id) !== -1) return;
-    sounds.playFlip();
-    const next = pickedIds.concat([id]);
-    setPickedIds(next);
-    if (next.length === tiles.length) {
-      const built = next.map(function (sid) {
-        const f = tiles.find(function (t) { return t.id === sid; });
-        return f ? f.char : '';
-      }).join('');
-      if (built === kana) {
-        sounds.playCorrect();
-        speakJapanese(kana);
-        const ns = score + 25;
-        setScore(ns);
-        setState('right');
-        setTimeout(function () {
-          if (qIdx + 1 >= totalQ) { sounds.playLevelUp(); onWin(stage, lives, ns, mistakes); }
-          else { setQIdx(qIdx + 1); loadRound(qIdx + 1); }
-        }, 700);
-      } else {
-        sounds.playWrong();
-        const nl = lives - 1;
-        setLives(nl);
-        const nm = mistakes.concat([{ prompt: (word.clean_vietnamese || word.vietnamese), correct: kana, detail: (word.kanji || '') + ' (' + kana + ')' }]);
-        setMistakes(nm);
-        setState('wrong');
-        setTimeout(function () {
-          if (nl <= 0) onLose(stage, 0, score, nm);
-          else { setPickedIds([]); setState('playing'); }
-        }, 700);
-      }
-    }
-  }
-
-  return (
-    <div className="rounded-3xl border-2 border-sky-200 bg-gradient-to-br from-sky-50 via-indigo-50/70 to-pink-50 p-5 sm:p-8 space-y-6 shadow-lg">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-1">
-          {[0, 1, 2].map(function (i) { return <Heart key={i} size={17} className={i < lives ? 'text-rose-500 fill-rose-500' : 'text-slate-300'} />; })}
-        </div>
-        <span className="text-xs font-black text-indigo-800 bg-white px-3 py-1 border border-indigo-200 rounded-xl">
-          Câu {qIdx + 1}/{totalQ} • {score}đ
-        </span>
-      </div>
-      {word && (
-        <div className="max-w-lg mx-auto bg-white border border-indigo-100 rounded-2xl p-6 text-center space-y-5 shadow-sm">
-          <div>
-            <span className="text-[11px] font-bold text-slate-400 uppercase block">Ghép các chữ Kana đúng cho nghĩa sau</span>
-            <h3 className="text-xl sm:text-2xl font-black text-slate-900 mt-1">{word.clean_vietnamese || word.vietnamese}</h3>
-            {word.kanji && <div className="text-lg font-jp font-bold text-pink-600 mt-0.5">{word.kanji}</div>}
-          </div>
-          <div className="flex items-center justify-center gap-2 flex-wrap">
-            {tiles.map(function (_, si) {
-              const sid = pickedIds[si];
-              const obj = sid ? tiles.find(function (t) { return t.id === sid; }) : null;
-              return (
-                <button
-                  key={si}
-                  type="button"
-                  disabled={!obj}
-                  onClick={function () { setPickedIds(function (p) { return p.filter(function (__, k) { return k !== si; }); }); }}
-                  className={'w-12 h-12 sm:w-14 sm:h-14 border-2 font-jp text-2xl font-black flex items-center justify-center ' + (state === 'right' ? 'bg-emerald-500 border-emerald-600 text-white' : state === 'wrong' ? 'bg-rose-500 border-rose-600 text-white' : obj ? 'bg-indigo-50 border-indigo-500 text-indigo-900 cursor-pointer' : 'bg-slate-50 border-dashed border-slate-300')}
-                >
-                  {obj ? obj.char : ''}
-                </button>
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-center gap-2 flex-wrap pt-3 border-t border-slate-100">
-            {tiles.map(function (t) {
-              const used = pickedIds.indexOf(t.id) !== -1;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  disabled={used || state !== 'playing'}
-                  onClick={function () { pickTile(t.id); }}
-                  className={'w-12 h-12 sm:w-14 sm:h-14 border-2 font-jp text-2xl font-black flex items-center justify-center ' + (used ? 'bg-slate-100 border-slate-200 text-slate-300' : 'bg-white border-pink-300 text-slate-900 hover:bg-pink-50 cursor-pointer')}
-                >
-                  {t.char}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export default function GameScenes({ game, gameId, level, stage, kanjiList, vocabList, onStageComplete, onNextStage, onBack }) {
   const kPool = kanjiList && kanjiList.length >= 6 ? kanjiList : FALLBACK_KANJI;
   const vPool = vocabList && vocabList.length >= 6 ? vocabList : FALLBACK_VOCAB;
@@ -402,7 +305,7 @@ export default function GameScenes({ game, gameId, level, stage, kanjiList, voca
 
   const isCanvas = CANVAS_IDS.indexOf(gameId) !== -1;
   const isSkill = SKILL_IDS.indexOf(gameId) !== -1;
-  const canvasGameId = gameId === 'detective' ? 'mole' : gameId;
+  const isVocabularyChallenge = MOVING_IDS.includes(gameId);
 
   return (
     <FullscreenGameShell
@@ -415,11 +318,11 @@ export default function GameScenes({ game, gameId, level, stage, kanjiList, voca
       onRestart={handleRestart}
       onExit={onBack}
       guideText={game ? game.desc : ''}
-      showSpeedControl={isCanvas}
+      showSpeedControl={isCanvas || gameId === 'kana_keyboard'}
       speedMode={speedMode}
       onChangeSpeed={setSpeedMode}
       playMode={playMode}
-      onChangePlayMode={setPlayMode}
+      onChangePlayMode={isVocabularyChallenge ? undefined : setPlayMode}
       highScore={highScore}
     >
       {result ? (
@@ -445,22 +348,23 @@ export default function GameScenes({ game, gameId, level, stage, kanjiList, voca
           onPlayingChange={setIsPlaying}
           onWin={handleFinish}
         />
-      ) : gameId === 'scramble' ? (
-        <ScrambleScene
-          vocabPool={vPool}
-          stage={stage}
-          paused={paused}
-          restartKey={restartKey}
-          onPlayingChange={setIsPlaying}
-          onWin={handleFinish}
-          onLose={handleFinish}
-        />
+      ) : isVocabularyChallenge ? (
+        gameId === 'kana_keyboard' ? (
+          <VocabularyChallenge key={gameId + '_' + stage + '_' + restartKey} gameId={gameId}
+            vocabPool={vPool} kanjiPool={kPool} level={activeLevel} stage={stage} paused={paused} speedMode={speedMode}
+            onPlayingChange={setIsPlaying} onFinish={handleFinish} />
+        ) : (
+          <DistinctArcadeGames key={gameId + '_' + stage + '_' + restartKey} gameId={gameId}
+            vocabPool={vPool} kanjiPool={kPool} level={activeLevel} stage={stage} paused={paused}
+            onPlayingChange={setIsPlaying} onFinish={handleFinish} />
+        )
       ) : isSkill ? (
         <JapaneseSkillGames
           gameId={gameId}
           level={activeLevel}
           stage={stage}
           vocabPool={vPool}
+          kanjiPool={kPool}
           paused={paused}
           playMode={playMode}
           restartKey={restartKey}
@@ -470,8 +374,8 @@ export default function GameScenes({ game, gameId, level, stage, kanjiList, voca
         />
       ) : (
         <CanvasArcadeGames
-          key={canvasGameId + '_' + stage + '_' + restartKey}
-          gameId={canvasGameId}
+          key={gameId + '_' + stage + '_' + restartKey}
+          gameId={gameId}
           stage={stage}
           kanjiPool={kPool}
           vocabPool={vPool}

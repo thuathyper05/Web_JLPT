@@ -3,7 +3,8 @@ const path = require('path');
 const { Pool } = require('pg');
 require('dotenv').config({ path: path.join(__dirname, '../.env') });
 
-const connectionString = process.env.DATABASE_URL || 'postgresql://postgres:Thuatnguyen1204%40%40%40@db.wbzbncggvbzdtkbyveka.supabase.co:5432/postgres';
+const connectionString = process.env.DATABASE_URL;
+if (!connectionString) throw new Error('Configure DATABASE_URL before running this script.');
 
 const pool = new Pool({
   connectionString,

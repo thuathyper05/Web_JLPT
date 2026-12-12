@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import LessonPicker from '../components/LessonPicker';
+import useLessonOptions from '../services/useLessonOptions';
 import { useApp } from '../context/AppContext';
 import { vocabService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -21,6 +23,7 @@ import {
 
 export default function DictionaryPage() {
   const { currentLevel, favorites, toggleFavorite, askAi, setSelectedLesson, setActiveTab } = useApp();
+  const lessonOptions = useLessonOptions(currentLevel || 'N5');
 
   const [allWords, setAllWords] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -37,6 +40,8 @@ export default function DictionaryPage() {
     { id: 'places', title: 'Địa điểm & phương tiện', query: 'ở' },
     { id: 'traps', title: 'Từ hay bẫy trong kỳ thi N5', query: 'người' },
   ];
+
+  useEffect(() => { setLessonFilter('all'); }, [currentLevel]);
 
   useEffect(() => {
     const fetchVocabs = async () => {
@@ -164,7 +169,7 @@ export default function DictionaryPage() {
 
           {/* Search Controls Bar */}
           <div className="flex flex-wrap items-center gap-3 pt-3 border-t border-pink-50">
-            <div className="relative flex-1 min-w-[240px]">
+            <div className="relative w-full min-w-0 sm:flex-1">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
@@ -176,18 +181,8 @@ export default function DictionaryPage() {
             </div>
 
             {/* Filter by Lesson */}
-            <select
-              value={lessonFilter}
-              onChange={(e) => { sounds.playFlip(); setLessonFilter(e.target.value); }}
-              className="px-3.5 py-2.5 rounded-xl border border-pink-200 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 cursor-pointer"
-            >
-              <option value="all">Tất cả bài học (01-25)</option>
-              {Array.from({ length: 25 }, (_, i) => i + 1).map((n) => (
-                <option key={n} value={n}>
-                  Bài {n < 10 ? `0${n}` : n}
-                </option>
-              ))}
-            </select>
+            <div className="w-full min-w-0 sm:w-64"><LessonPicker level={currentLevel || 'N5'} lessons={lessonOptions} selected={lessonFilter === 'all' ? 'all' : Number(lessonFilter)}
+                onSelect={value => { sounds.playFlip(); setLessonFilter(String(value)); }} /></div>
 
             {/* Filter by Character Type */}
             <div className="flex items-center p-1 bg-pink-50/60 rounded-xl border border-pink-100">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { aiService, speakJapanese } from '../services/api';
 import ChoukaiAudioPlayer from './ChoukaiAudioPlayer';
 import {
@@ -18,15 +18,16 @@ import {
 
 function renderJlptText(raw) {
   const text = String(raw || '');
-  const parts = text.split(/(【[^】]+】)/g);
+  const parts = text.split(/(【[^】]+】|<u>[^<]*<[/]u>|<b>[^<]*<[/]b>)/g);
   return parts.map(function (part, idx) {
-    if (part.startsWith('【') && part.endsWith('】')) {
+    if (part.startsWith('<b>')) return <strong key={idx}>{part.slice(3, -4)}</strong>;
+    if (part.startsWith('<u>') || (part.startsWith('【') && part.endsWith('】'))) {
       return (
         <span
           key={idx}
           className="underline decoration-2 decoration-[#b51f37] underline-offset-4 font-extrabold text-[#14274e] mx-0.5"
         >
-          {part.slice(1, -1)}
+          {part.startsWith('<u>') ? part.slice(3, -4) : part.slice(1, -1)}
         </span>
       );
     }
@@ -102,6 +103,19 @@ function buildErrorSummary(exam, answers) {
 }
 
 export default function MockExamReviewPanel({ exam, answers, result, onBackToCert, onRetake }) {
+  const reviewAudio = useRef(null);
+  useEffect(() => () => reviewAudio.current?.pause(), []);
+
+  function playReviewAudio(question) {
+    reviewAudio.current?.pause();
+    if (!question.audioUrl) {
+      speakJapanese(question.audioScript, null, 0.94);
+      return;
+    }
+    const audio = new Audio(question.audioUrl);
+    reviewAudio.current = audio;
+    audio.play().catch(() => {});
+  }
   const [activeSecIdx, setActiveSecIdx] = useState(0);
   const [filterMode, setFilterMode] = useState('all'); // 'all' | 'wrong'
 
@@ -167,7 +181,7 @@ export default function MockExamReviewPanel({ exam, answers, result, onBackToCer
       });
       lines.push('Trả lời gồm 3 phần ngắn: (1) Điểm mạnh và phần mất điểm nhiều nhất; (2) Nguyên nhân thường gặp ở các Mondai bị sai; (3) Kế hoạch ôn tập trọng tâm 7 ngày tới.');
 
-      const res = await aiService.query({ action: 'chat', prompt: lines.join('\n') });
+      const res = await aiService.query({ action: 'chat', quotaType: 'analysis', prompt: lines.join('\n') });
       const d = res && res.data && res.data.data;
       const reply = (d && (d.explanation || d.reply || d.answer || d.nuance)) || '';
       if (!reply) throw new Error('Empty AI reply');
@@ -203,7 +217,7 @@ export default function MockExamReviewPanel({ exam, answers, result, onBackToCer
       promptLines.push('Đáp án đúng: ' + q.ans);
       promptLines.push('Phân tích ngắn gọn: (1) Nghĩa câu và vì sao đáp án đúng chính xác; (2) Vì sao phương án người học chọn bị sai (nếu sai); (3) Mẹo ghi nhớ nhanh.');
 
-      const res = await aiService.query({ action: 'chat', prompt: promptLines.join('\n') });
+      const res = await aiService.query({ action: 'chat', quotaType: 'analysis', prompt: promptLines.join('\n') });
       const d = res && res.data && res.data.data;
       const reply = (d && (d.explanation || d.reply || d.answer || d.nuance)) || '';
       if (!reply) throw new Error('Empty AI reply');
@@ -401,12 +415,12 @@ export default function MockExamReviewPanel({ exam, answers, result, onBackToCer
 
                       {q.audioScript && (
                         <div className="p-3 rounded-xl bg-[#faf7f0] border border-stone-300 flex items-start justify-between gap-3">
-                          <p className="font-jp text-xs sm:text-sm text-slate-800 mb-0 leading-relaxed">
+                          <p className="font-jp text-xs sm:text-sm text-slate-800 mb-0 leading-relaxed whitespace-pre-line">
                             <strong className="text-[#14274e]">Script nghe:</strong> {q.audioScript}
                           </p>
                           <button
                             type="button"
-                            onClick={function () { speakJapanese(q.audioScript, null, 0.94); }}
+                            onClick={function () { playReviewAudio(q); }}
                             className="w-8 h-8 rounded-lg bg-white border border-stone-300 text-[#14274e] hover:bg-stone-100 flex items-center justify-center cursor-pointer shrink-0"
                             aria-label="Nghe lại câu này"
                             title="Nghe lại"
@@ -553,7 +567,7 @@ export default function MockExamReviewPanel({ exam, answers, result, onBackToCer
         </div>
 
         {/* CỘT PHẢI: PHIẾU CHẤM ĐÁP ÁN CỐ ĐỊNH (ĐỒNG BỘ VỚI PHIẾU LÀM BÀI) */}
-        <aside className="hidden lg:block lg:col-span-4 sticky top-20">
+        <aside className="order-first min-w-0 lg:sticky lg:top-20 lg:order-none lg:col-span-4">
           <div className="rounded-xl bg-white border border-stone-300 p-4 space-y-3.5 shadow-xs">
             <div className="flex items-center justify-between pb-2.5 border-b border-stone-200">
               <div>
@@ -581,7 +595,7 @@ export default function MockExamReviewPanel({ exam, answers, result, onBackToCer
               </div>
             </div>
 
-            <div className="space-y-3 max-h-[48vh] overflow-y-auto pr-1">
+            <div className="space-y-3 max-h-36 overflow-y-auto overscroll-contain pr-1 lg:max-h-[48vh]">
               {mondaiGroups.map(function (grp) {
                 return (
                   <div key={grp.mondai} className="space-y-1.5">

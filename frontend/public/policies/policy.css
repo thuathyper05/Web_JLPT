@@ -1,0 +1,13 @@
+@import url('https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap');
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:#faf7f9;color:#334155;font:15px/1.8 'Be Vietnam Pro',system-ui,sans-serif}a{color:#a72650;text-underline-offset:3px;overflow-wrap:anywhere}.top{background:#fff;border-bottom:1px solid #f4dce4}.top-inner{max-width:1100px;margin:auto;padding:10px 24px;display:flex;align-items:center;justify-content:space-between}.logo{width:155px;height:55px;object-fit:contain;object-position:left}.hero{background:linear-gradient(120deg,#fff0f5,#fff);border-bottom:1px solid #f4dce4}.hero>div{max-width:1100px;margin:auto;padding:42px 24px}.hero small{color:#b12d56;font-weight:800;letter-spacing:.12em}.hero h1{font-size:clamp(28px,4vw,42px);line-height:1.3;color:#172033;margin:8px 0}.hero p{margin:0;color:#64748b}.layout{max-width:1100px;margin:30px auto 65px;padding:0 24px;display:grid;grid-template-columns:240px minmax(0,1fr);gap:26px}.toc,.article{background:#fff;border:1px solid #f0e2e7;border-radius:18px;box-shadow:0 12px 35px #51203308}.toc{padding:20px;align-self:start;position:sticky;top:20px}.toc strong{color:#172033}.toc a{display:block;color:#64748b;text-decoration:none;font-size:13px;padding:5px 0}.toc a:hover{color:#a72650}.article{padding:clamp(22px,4vw,42px)}.notice{background:#fff4f7;border-left:3px solid #e65a7f;border-radius:8px;padding:14px 17px;font-size:13px;margin-bottom:24px}section{padding:19px 0;border-bottom:1px solid #f1e9ec;scroll-margin-top:24px}section:first-of-type{padding-top:0}h2{font-size:18px;color:#172033;line-height:1.4;margin:0 0 9px}p{margin:0}.contact{background:#faf7f9;border-radius:12px;padding:18px;margin-top:28px}.related{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}.related a{border:1px solid #f1d5de;border-radius:99px;padding:6px 12px;text-decoration:none;font-size:12px}footer{text-align:center;border-top:1px solid #f1dce4;padding:24px;font-size:12px;color:#64748b}@media(max-width:760px){.layout{display:block}.toc{position:static;margin-bottom:20px}.hero>div{padding:32px 24px}}
+@page { size: A4; margin: 16mm 18mm; }
+@media print {
+  body { background: white; color: #222; font: 10.5pt/1.45 system-ui, sans-serif; }
+  .top, .toc, .related, footer { display: none; }
+  .hero, .article, .layout { display: block; background: white; border: 0; box-shadow: none; margin: 0; padding: 0; }
+  .hero > div { padding: 0 0 12pt; }
+  .hero h1 { font-size: 21pt; }
+  .notice, .contact, section { padding: 6pt 0; margin: 0; border: 0; }
+  h2 { font-size: 12pt; break-after: avoid; margin-bottom: 4pt; }
+  p { orphans: 2; widows: 2; }
+}

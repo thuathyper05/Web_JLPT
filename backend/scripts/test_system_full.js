@@ -18,6 +18,7 @@ function request(options, data = null) {
       });
     });
     req.on('error', reject);
+    req.setTimeout(10000, () => req.destroy(new Error('Request timed out: ' + reqOptions.path)));
     if (data) {
       req.write(typeof data === 'string' ? data : JSON.stringify(data));
     }
@@ -55,7 +56,7 @@ async function runAllTests() {
     // 1. Health check & Keep-alive
     const health = await request({ hostname: 'localhost', port: 5000, path: '/api/health', method: 'GET' });
     assert('Health Check status 200', health.status === 200);
-    assert('Health Check db_mode active', health.body.db_mode === 'PostgreSQL' || health.body.db_mode === 'In-Memory Engine', `(Mode: ${health.body.db_mode})`);
+    assert('Health Check reports online', health.body.status === 'online');
 
     // 2. Static Serving & SPA fallback
     const rootHtml = await request({ hostname: 'localhost', port: 5000, path: '/', method: 'GET' });
@@ -117,21 +118,8 @@ async function runAllTests() {
     assert('Particle Exercises API status 200', exercisesRes.status === 200);
     assert('Particle Exercises returns items', exList.length > 0, `(${exList.length} exercises)`);
 
-    // 9. Forum Articles & Status
-    const articlesRes = await request({ hostname: 'localhost', port: 5000, path: '/api/forum/articles', method: 'GET' });
-    const artList = getArray(articlesRes.body);
-    assert('Forum Articles API status 200', articlesRes.status === 200);
-    assert('Forum Articles returns news', artList.length >= 10, `(${artList.length} articles)`);
-
-    const forumStatus = await request({ hostname: 'localhost', port: 5000, path: '/api/forum/status', method: 'GET' });
-    assert('Forum Crawler Status 200', forumStatus.status === 200);
-    assert('Forum status reports articles and sources', forumStatus.body.success === true && forumStatus.body.totalArticles > 0, `(${forumStatus.body.totalArticles} articles from ${forumStatus.body.activeSources} sources)`);
-
-    // 10. Reviews & Comments
-    const reviewsRes = await request({ hostname: 'localhost', port: 5000, path: '/api/forum/reviews', method: 'GET' });
-    const revList = getArray(reviewsRes.body);
-    assert('Forum Reviews API status 200', reviewsRes.status === 200);
-    assert('Forum Reviews returns reviews list', revList.length > 0, `(${revList.length} verified reviews)`);
+    const retired = await request({ hostname: 'localhost', port: 5000, path: '/api/forum/articles', method: 'GET' });
+    assert('Retired forum returns 410', retired.status === 410);
 
     // 11. Quiz Generator
     const quizRes = await request({ hostname: 'localhost', port: 5000, path: '/api/quiz/generate?level=N5&lesson=1', method: 'GET' });

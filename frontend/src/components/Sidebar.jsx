@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../context/AppContext';
 import { sounds } from '../services/sounds';
 import { AnimatedStreakFlame } from './ExclusiveAnimatedIcons';
@@ -14,7 +14,6 @@ import {
   Flame,
   Award,
   Gamepad2,
-  MessageSquare,
   Bookmark,
   Headphones,
   Keyboard,
@@ -24,7 +23,9 @@ import {
   ChevronUp,
   X,
   PanelLeftClose,
-  PanelLeftOpen
+  PanelLeftOpen,
+  Files,
+  Crown
 } from 'lucide-react';
 
 export default function Sidebar({
@@ -32,13 +33,24 @@ export default function Sidebar({
   onCloseMobile = function () {},
   sidebarCollapsed: propCollapsed
 }) {
+  const sidebarRef = useRef(null);
+  useEffect(() => {
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    const desktop = window.matchMedia('(min-width: 1024px)');
+    const update = () => { sidebar.inert = !desktop.matches && !mobileOpen; };
+    update();
+    desktop.addEventListener('change', update);
+    return () => desktop.removeEventListener('change', update);
+  }, [mobileOpen]);
+
   const appCtx = useApp();
   const activeTab = appCtx ? appCtx.activeTab : 'home';
   const setActiveTab = appCtx ? appCtx.setActiveTab : function () {};
   const gamification = appCtx ? appCtx.gamification : null;
   const sidebarCollapsed = propCollapsed !== undefined ? propCollapsed : (appCtx ? appCtx.sidebarCollapsed : false);
   const toggleSidebarCollapse = appCtx ? appCtx.toggleSidebarCollapse : function () {};
-  const moreIds = ['notebook', 'wordmatch', 'forum', 'particles'];
+  const moreIds = ['notebook', 'wordmatch', 'particles'];
   const [moreOpen, setMoreOpen] = useState(function () {
     return moreIds.indexOf(activeTab) !== -1;
   });
@@ -47,7 +59,6 @@ export default function Sidebar({
     { id: 'notebook', label: 'Sổ tay', icon: Bookmark, badge: 'HOT' },
     { id: 'particles', label: 'Trợ từ', icon: Compass },
     { id: 'wordmatch', label: 'Nối từ', icon: Award },
-    { id: 'forum', label: 'Diễn đàn & Tin tức', icon: MessageSquare }
   ];
 
   const navSections = [
@@ -74,6 +85,8 @@ export default function Sidebar({
       title: 'Công cụ & Hỗ trợ',
       items: [
         { id: 'ai_sensei', label: 'Trợ lý AI Sensei', icon: Sparkles, isNew: true },
+        { id: 'resources', label: 'Tài liệu', icon: Files },
+        { id: 'pricing', label: 'Nâng cấp gói', icon: Crown, badge: 'PRO' },
         { id: 'support', label: 'Trung tâm trợ giúp', icon: LifeBuoy }
       ]
     }
@@ -97,7 +110,8 @@ export default function Sidebar({
 
       {/* Sidebar Container: w-64 when expanded, w-20 when collapsed on desktop */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 bg-white border-r border-pink-100 flex flex-col justify-between transition-all duration-300 ease-out lg:translate-x-0 ${
+        ref={sidebarRef}
+        className={`fixed top-0 bottom-0 left-0 z-50 bg-white border-r border-slate-200 flex flex-col justify-between transition-all duration-300 ease-out lg:translate-x-0 ${
           sidebarCollapsed ? 'lg:w-20 w-64' : 'w-64'
         } ${mobileOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'}`}
         style={{ height: '100dvh' }}
@@ -142,7 +156,6 @@ export default function Sidebar({
                 title="HYPER JP - Về trang chủ"
               >
                 <div className="relative flex items-center justify-center">
-                  <div className="absolute -inset-2 rounded-2xl bg-gradient-to-r from-pink-500/25 to-rose-500/25 blur-md opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                   <img
                     src="/hyper_logo.png"
                     alt="HYPER JP"
@@ -212,7 +225,7 @@ export default function Sidebar({
                             : 'justify-between px-3 py-2'
                         } ${
                           isActive
-                            ? 'bg-gradient-to-r from-pink-600 to-rose-500 text-white shadow-lotus font-bold'
+                            ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-primary/20 font-bold'
                             : 'text-slate-600 hover:bg-pink-50/60 hover:text-pink-600'
                         }`}
                       >
@@ -259,7 +272,7 @@ export default function Sidebar({
             );
           })}
 
-          {/* Mục Thêm: gom gọn Sổ tay, Trợ từ, Nối từ, Diễn đàn */}
+          {/* Mục Thêm: gom gọn Sổ tay, Trợ từ, Nối từ */}
           <div>
             {!sidebarCollapsed && (
               <div className="px-3 mb-1 text-[10.5px] font-extrabold text-slate-400 tracking-wider uppercase">
@@ -274,7 +287,7 @@ export default function Sidebar({
                 sounds.playFlip();
                 setMoreOpen(!moreOpen);
               }}
-              title="Thêm (Sổ tay, Trợ từ, Nối từ, Diễn đàn)"
+              title="Thêm (Sổ tay, Trợ từ, Nối từ)"
               className={`w-full flex items-center rounded-xl font-semibold text-[13px] transition-all cursor-pointer ${
                 sidebarCollapsed ? 'justify-center p-2.5' : 'justify-between px-3 py-2'
               } ${
@@ -307,7 +320,7 @@ export default function Sidebar({
                         sidebarCollapsed ? 'justify-center p-2' : 'justify-between px-3 py-1.5'
                       } ${
                         isActive
-                          ? 'bg-gradient-to-r from-pink-600 to-rose-500 text-white shadow-lotus font-bold'
+                          ? 'bg-rose-50 text-rose-700 ring-1 ring-inset ring-primary/20 font-bold'
                           : 'text-slate-600 hover:bg-pink-50/60 hover:text-pink-600'
                       }`}
                     >
@@ -339,7 +352,7 @@ export default function Sidebar({
             <div className="flex flex-col items-center">
               <div
                 onClick={function () { handleNav({ id: 'home' }); }}
-                className="w-12 h-12 rounded-2xl bg-gradient-to-br from-amber-50 via-rose-50 to-white border border-amber-200/90 text-slate-800 flex flex-col items-center justify-center cursor-pointer shadow-sm hover:scale-105 transition-transform"
+                className="w-12 h-12 rounded-2xl bg-rose-50 border border-rose-100 text-slate-800 flex flex-col items-center justify-center cursor-pointer shadow-sm hover:scale-105 transition-transform"
                 title={`Chuỗi ${gamification ? (gamification.current_streak || 0) : 0} ngày học liên tục`}
               >
                 <AnimatedStreakFlame active={Boolean(gamification && gamification.current_streak > 0)} />
@@ -349,7 +362,7 @@ export default function Sidebar({
           ) : (
             <div
               onClick={function () { handleNav({ id: 'home' }); }}
-              className="p-3.5 rounded-2xl bg-gradient-to-br from-amber-50/90 via-rose-50/75 to-white border border-rose-200/80 relative overflow-hidden cursor-pointer shadow-sm hover:border-rose-300 transition-all group"
+              className="p-3.5 rounded-2xl bg-rose-50/50 border border-rose-100 relative overflow-hidden cursor-pointer shadow-sm hover:border-rose-300 transition-all group"
             >
               {/* Vệt sáng quét nhẹ liên tục */}
               <span className="pointer-events-none absolute inset-y-0 w-10 bg-white/55 skew-x-[-20deg] jp-anim-shimmer" aria-hidden="true" />
@@ -368,11 +381,25 @@ export default function Sidebar({
                     {gamification ? (gamification.current_streak || 0) : 0} ngày
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-600 font-medium mt-1 mb-0">
-                  {(gamification && gamification.current_streak > 0)
-                    ? `Hôm nay đã học ${gamification.today_words_count || 0} từ`
-                    : 'Học 1 từ để bắt đầu chuỗi'}
+                <p className="text-[11px] text-slate-600 font-medium mt-1 mb-1.5">
+                  {((gamification ? (gamification.today_words_count || 0) : 0) >= (gamification ? (gamification.target_per_day || 10) : 10))
+                    ? `Đạt mục tiêu hôm nay (${gamification.today_words_count}/${gamification.target_per_day || 10} từ)`
+                    : `Còn ${Math.max(0, (gamification ? (gamification.target_per_day || 10) : 10) - (gamification ? (gamification.today_words_count || 0) : 0))} từ để tăng chuỗi`}
                 </p>
+                <div className="w-full h-1.5 rounded-full bg-rose-100/80 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all duration-500"
+                    style={{
+                      width: Math.min(
+                        100,
+                        Math.round(
+                          ((gamification ? (gamification.today_words_count || 0) : 0) /
+                            Math.max(1, gamification ? (gamification.target_per_day || 10) : 10)) * 100
+                        )
+                      ) + '%'
+                    }}
+                  />
+                </div>
               </div>
             </div>
           )}

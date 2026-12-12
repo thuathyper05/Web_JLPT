@@ -1,6 +1,9 @@
 const fs = require('fs');
 const path = require('path');
 const { Pool } = require('pg');
+require('dotenv').config({ path: path.join(__dirname, '../.env') });
+
+if (!process.env.DATABASE_URL) throw new Error('Configure DATABASE_URL before running this script.');
 
 async function run() {
   const jsonPath = path.join(__dirname, '../data/all_vocabularies.json');
@@ -18,7 +21,7 @@ async function run() {
   console.log(`[JSON Update] Updated ${fixedJsonCount} vocabularies in all_vocabularies.json (kanji '-'/'–' set to empty)`);
 
   const pool = new Pool({
-    connectionString: 'postgresql://postgres:Thuatnguyen1204%40%40%40@db.wbzbncggvbzdtkbyveka.supabase.co:5432/postgres'
+    connectionString: process.env.DATABASE_URL
   });
 
   try {

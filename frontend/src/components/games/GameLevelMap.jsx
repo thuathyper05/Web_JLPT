@@ -273,7 +273,9 @@ function WorldBackdrop({ scene }) {
 
 export default function GameLevelMap({ game, level, progress, onSelectStage, onBack }) {
   const [filter, setFilter] = useState('all');
-  const theme = WORLD_THEMES[game.id] || WORLD_THEMES.frog;
+  const sharedTheme = game.id === 'kana_keyboard' ? WORLD_THEMES.scramble
+    : game.id === 'sound_sequence' ? WORLD_THEMES.listen_bell : null;
+  const theme = sharedTheme ? { ...sharedTheme, subtitle: game.desc } : WORLD_THEMES[game.id] || WORLD_THEMES.frog;
   const totalStages = 10;
   const stageStars = progress || {};
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
+import LessonPicker from '../components/LessonPicker';
 import { useApp } from '../context/AppContext';
-import { quizService, lessonService, speakJapanese } from '../services/api';
+import { quizService, lessonService, grammarService, speakJapanese } from '../services/api';
 import FuriganaWord, { FuriganaSentence } from '../components/FuriganaWord';
 import { n5n4FuriganaDict } from '../data/n5n4FuriganaDict';
 import { sounds } from '../services/sounds';
@@ -18,6 +19,28 @@ import {
   AlertCircle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+
+async function loadGrammarQuestions(level, count) {
+  const { data } = await grammarService.getGrammar({ level });
+  const points = data.data.filter(point => point.title && point.meaning);
+  const meanings = [...new Set(points.map(point => point.meaning))];
+  if (meanings.length < 4) throw new Error('Thiếu dữ liệu ngữ pháp để tạo câu hỏi.');
+
+  return points.sort(() => Math.random() - 0.5).slice(0, count).map(point => {
+    const alternatives = meanings.filter(meaning => meaning !== point.meaning)
+      .sort(() => Math.random() - 0.5).slice(0, 3);
+    return {
+      id: 'grammar_' + point.id,
+      question: point.title,
+      prompt: 'Chọn nghĩa của mẫu ngữ pháp:',
+      options: [...alternatives, point.meaning].sort(() => Math.random() - 0.5),
+      correct_answer: point.meaning,
+      audio_text: point.example_ja || point.title,
+      explanation: [point.structure, point.usage_notes, point.example_ja, point.example_vi].filter(Boolean).join(' · '),
+      mode: 'grammar'
+    };
+  });
+}
 
 export default function QuizPage() {
   const { currentLevel, selectedLesson, setSelectedLesson, recordWordProgress, askAi } = useApp();
@@ -44,6 +67,7 @@ export default function QuizPage() {
 
   // Fetch lessons list for activeLevel
   useEffect(() => {
+    setPickedLessons([]);
     let isMounted = true;
     const fetchLessons = async () => {
       try {
@@ -65,55 +89,6 @@ export default function QuizPage() {
     fetchLessons();
     return () => { isMounted = false; };
   }, [activeLevel]);
-
-  const QUIZ_GRAMMAR_POOL = {
-    N5: [
-      { prompt: '私は毎朝７時（　）起きます。', opts: ['に', 'で', 'を', 'へ'], ans: 'に', ex: 'Trợ từ に đi sau mốc thời gian cụ thể (7時に).' },
-      { prompt: 'きのう、図書館（　）勉強しました。', opts: ['で', 'に', 'へ', 'と'], ans: 'で', ex: 'Trợ từ で chỉ địa điểm diễn ra hành động.' },
-      { prompt: 'バス（　）会社へ行きます。', opts: ['で', 'に', 'を', 'が'], ans: 'で', ex: 'Trợ từ で chỉ phương tiện di chuyển.' },
-      { prompt: 'ここで写真を（　）はいけません。', opts: ['撮って', '撮る', '撮った', '撮らない'], ans: '撮って', ex: 'Mẫu câu cấm đoán: V-てはいけません.' },
-      { prompt: '日本語を話す（　）ができます。', opts: ['こと', 'もの', 'とき', 'ところ'], ans: 'こと', ex: 'Mẫu câu khả năng: V-ることができます.' },
-      { prompt: '日本へ（　）ことがありますか。', opts: ['行った', '行く', '行って', '行かない'], ans: '行った', ex: 'Kể kinh nghiệm đã từng làm: V-たことがあります.' },
-      { prompt: '宿題をして（　）、テレビを見ます。', opts: ['から', 'まで', 'ので', 'のに'], ans: 'から', ex: 'Trình tự hành động: V-てから (sau khi làm gì).' },
-      { prompt: '東京は大阪（　）大きいです。', opts: ['より', 'ほど', 'から', 'まで'], ans: 'より', ex: 'So sánh hơn: AはBより + Tính từ.' },
-      { prompt: '部屋に机（　）いすがあります。', opts: ['と', 'に', 'で', 'を'], ans: 'と', ex: 'Trợ từ と liệt kê đầy đủ 2 danh từ (và).' },
-      { prompt: 'あしたは休み（　）、ゆっくり寝ます。', opts: ['ですから', 'ですが', 'でも', 'のでに'], ans: 'ですから', ex: 'Nêu nguyên nhân lịch sự: Danh từ + ですから.' }
-    ],
-    N4: [
-      { prompt: '雨が降っている（　）、試合は中止です。', opts: ['ので', 'のに', 'ながら', 'ために'], ans: 'ので', ex: 'Nguyên nhân khách quan, lịch sự: 〜ので.' },
-      { prompt: '音楽を聞き（　）、勉強します。', opts: ['ながら', 'あいだ', 'とおり', 'まま'], ans: 'ながら', ex: 'Làm hai hành động song song: V-masu + ながら.' },
-      { prompt: '会議の前に資料をコピーして（　）。', opts: ['おきます', 'あります', 'しまいます', 'みます'], ans: 'おきます', ex: 'Chuẩn bị sẵn trước: V-ておきます.' },
-      { prompt: '窓が（　）いますよ。', opts: ['開いて', '開けて', '閉めて', '消して'], ans: '開いて', ex: 'Trạng thái của tự động từ: 開いています.' },
-      { prompt: '熱がありますから、早く寝た（　）いいです。', opts: ['ほうが', 'ことが', 'ものが', 'はずが'], ans: 'ほうが', ex: 'Đưa ra lời khuyên: V-たほうがいいです.' },
-      { prompt: '予報によると、明日は雪が降る（　）。', opts: ['そうです', 'ようです', 'はずです', 'つもりです'], ans: 'そうです', ex: 'Truyền đạt lại nguồn tin: 〜によると〜そうです.' },
-      { prompt: '電車に傘を忘れて（　）。', opts: ['しまいました', 'おきました', 'みました', 'ありました'], ans: 'しまいました', ex: 'Diễn tả sự tiếc nuối/lỡ làm: V-てしまいました.' },
-      { prompt: '日本語が話せる（　）なりました。', opts: ['ように', 'ために', 'そうに', 'だけに'], ans: 'ように', ex: 'Biến đổi năng lực: V-khả năng + ようになりました.' }
-    ],
-    N3: [
-      { prompt: '努力した（　）、試験に合格した。', opts: ['おかげで', 'せいで', 'わりに', 'くせに'], ans: 'おかげで', ex: 'Nhờ vào nguyên nhân tốt: 〜おかげで.' },
-      { prompt: '雨が降っている（　）、傘もささずに歩いた。', opts: ['にもかかわらず', 'おかげで', 'したがって', 'ついでに'], ans: 'にもかかわらず', ex: 'Mặc dù (nghịch cảnh): 〜にもかかわらず.' },
-      { prompt: '駅に着く（　）、電車が出てしまった。', opts: ['とたんに', 'うちに', 'あいだに', 'ついでに'], ans: 'とたんに', ex: 'Ngay khoảnh khắc vừa: V-たとたんに / V-るとたんに.' },
-      { prompt: '忘れない（　）、メモしておこう。', opts: ['うちに', 'あいだに', 'ままに', 'たびに'], ans: 'うちに', ex: 'Tranh thủ khi chưa: V-ないうちに.' },
-      { prompt: '彼はこの町に住んでいる（　）、道を知らない。', opts: ['わりには', 'おかげで', 'ばかりに', 'につれて'], ans: 'わりには', ex: 'So với tiêu chuẩn thì bất ngờ: 〜わりには.' },
-      { prompt: '年を取る（　）、健康が大切だと感じる。', opts: ['につれて', 'おかげで', 'くせに', 'かわりに'], ans: 'につれて', ex: 'Biến đổi song hành theo thời gian: 〜につれて.' }
-    ],
-    N2: [
-      { prompt: 'この計画は予算の都合（　）、延期となった。', opts: ['上', '際', '末', '限り'], ans: '上', ex: 'Xét trên phương diện / do lý do: 〜上（じょう）.' },
-      { prompt: '何度説明した（　）、彼は納得しなかった。', opts: ['ところで', 'ものの', 'ばかりに', 'うえで'], ans: 'ところで', ex: 'Dù có làm thế nào cũng vô ích: V-たところで.' },
-      { prompt: '厳しい審査を経た（　）、ようやく採用された。', opts: ['末に', 'うちに', 'ついでに', 'わりに'], ans: '末に', ex: 'Sau quá trình dài gian nan: 〜末に.' },
-      { prompt: '社長の方針に（　）、新しい制度を導入する。', opts: ['沿って', '反して', '対して', '比べて'], ans: '沿って', ex: 'Tuân theo phương châm/chính sách: 〜に沿って.' },
-      { prompt: '急な変更（　）、ご迷惑をおかけします。', opts: ['につき', 'をめぐって', 'をはじめ', 'に際して'], ans: 'につき', ex: 'Thông báo trang trọng "vì lý do": 〜につき.' },
-      { prompt: '天気（　）では、明日のイベントは中止になる。', opts: ['次第', '限り', 'ばかり', 'どころ'], ans: '次第', ex: 'Tùy thuộc vào: Danh từ + 次第で.' }
-    ],
-    N1: [
-      { prompt: '彼女の活躍は、まさに目を見張る（　）がある。', opts: ['もの', 'こと', 'わけ', 'はず'], ans: 'もの', ex: 'Cảm thán sâu sắc: 〜ものがある.' },
-      { prompt: 'いかなる困難（　）、最後までやり抜く決意だ。', opts: ['であれ', 'とあって', 'ならでは', 'ともなく'], ans: 'であれ', ex: 'Bất kể là khó khăn nào: いかなるNであれ.' },
-      { prompt: 'この伝統工芸は、京都（　）の繊細さがある。', opts: ['ならでは', 'ばかりに', 'ごとき', 'ながらも'], ans: 'ならでは', ex: 'Chỉ riêng nơi đó mới có: Nならではの.' },
-      { prompt: '長年の研究の成果が、今（　）花開こうとしている。', opts: ['まさに', 'ただちに', 'かりに', 'せめて'], ans: 'まさに', ex: 'Đúng lúc / quả thực đang: まさに〜ようとしている.' },
-      { prompt: 'そのニュースを聞く（　）、彼は部屋を飛び出した。', opts: ['なり', 'がてら', 'そばから', 'ながらに'], ans: 'なり', ex: 'Vừa mới nghe xong lập tức làm hành động tiếp: V-るなり.' },
-      { prompt: 'プロ（　）もの、常に最高の品質を追求すべきだ。', opts: ['たる', 'ごとき', 'めいた', 'ながら'], ans: 'たる', ex: 'Với tư cách là một người chuyên nghiệp: Nたるもの.' }
-    ]
-  };
 
   const modeCards = [
     { id: 'mixed', title: 'Đề thi tổng hợp', badge: 'Chuẩn JLPT', desc: 'Trộn Từ vựng, Kanji & Ngữ pháp ' + activeLevel, icon: Shuffle },
@@ -138,23 +113,7 @@ export default function QuizPage() {
     setErrorMsg('');
     try {
       if (quizMode === 'grammar') {
-        const gPool = (QUIZ_GRAMMAR_POOL[activeLevel] || QUIZ_GRAMMAR_POOL.N5).slice().sort(function () { return 0.5 - Math.random(); });
-        const built = [];
-        for (let i = 0; i < questionCount; i++) {
-          const g = gPool[i % gPool.length];
-          const shuffledOpts = g.opts.slice().sort(function () { return 0.5 - Math.random(); });
-          built.push({
-            id: 'gr_' + activeLevel + '_' + i,
-            question: g.prompt,
-            prompt: 'Chọn đáp án ngữ pháp đúng điền vào （　）:',
-            options: shuffledOpts,
-            correct_answer: g.ans,
-            audio_text: g.prompt.replace('（　）', g.ans),
-            explanation: g.ex,
-            mode: 'grammar'
-          });
-        }
-        setQuestions(built);
+        setQuestions(await loadGrammarQuestions(activeLevel, questionCount));
         setCurrentIndex(0);
         setScore(0);
         setStreak(0);
@@ -212,21 +171,9 @@ export default function QuizPage() {
       if (res.data?.success && res.data.questions?.length > 0) {
         let finalQuestions = res.data.questions;
         // Nếu chế độ tổng hợp (mixed), trộn thêm 30% câu ngữ pháp JLPT chuẩn để đề đa dạng và hay hơn
-        if (quizMode === 'mixed' && QUIZ_GRAMMAR_POOL[activeLevel]) {
+        if (quizMode === 'mixed') {
           const grammarTarget = Math.max(2, Math.floor(questionCount * 0.3));
-          const gPool = QUIZ_GRAMMAR_POOL[activeLevel].slice().sort(function () { return 0.5 - Math.random(); }).slice(0, grammarTarget);
-          const gBuilt = gPool.map(function (g, idx) {
-            return {
-              id: 'mix_gr_' + idx,
-              question: g.prompt,
-              prompt: 'Chọn đáp án ngữ pháp đúng điền vào （　）:',
-              options: g.opts.slice().sort(function () { return 0.5 - Math.random(); }),
-              correct_answer: g.ans,
-              audio_text: g.prompt.replace('（　）', g.ans),
-              explanation: g.ex,
-              mode: 'grammar'
-            };
-          });
+          const gBuilt = await loadGrammarQuestions(activeLevel, grammarTarget);
           finalQuestions = finalQuestions
             .slice(0, Math.max(1, questionCount - gBuilt.length))
             .concat(gBuilt)
@@ -305,10 +252,6 @@ export default function QuizPage() {
     }
   };
 
-  const fallbackLessons = activeLevel === 'N4'
-    ? Array.from({ length: 25 }, (_, i) => i + 26)
-    : Array.from({ length: 25 }, (_, i) => i + 1);
-
   return (
     <div className="space-y-4 sm:space-y-5 max-w-4xl mx-auto pb-16 page-reveal">
       {/* ── 1. SETUP STATE ── */}
@@ -364,36 +307,9 @@ export default function QuizPage() {
               })}
             </div>
             {quizMode === 'by_lesson' && (
-              <div className="ui-card p-4 space-y-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-extrabold text-slate-800">
-                    Tick chọn các bài học muốn thi ({pickedLessons.length} bài đã chọn):
-                  </span>
-                  {pickedLessons.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={function () { setPickedLessons([]); }}
-                      className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
-                    >
-                      Bỏ chọn tất cả
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-5 sm:grid-cols-8 md:grid-cols-10 gap-1.5">
-                  {(lessonsList.length > 0 ? lessonsList.map(function (l) { return l.lesson_number; }) : fallbackLessons).map(function (n) {
-                    const checked = pickedLessons.indexOf(n) !== -1;
-                    return (
-                      <button
-                        key={n}
-                        type="button"
-                        onClick={function () { togglePickedLesson(n); }}
-                        className={'h-9 text-xs font-extrabold border transition-colors cursor-pointer ' + (checked ? 'bg-pink-600 text-white border-pink-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-pink-300')}
-                      >
-                        B{n}
-                      </button>
-                    );
-                  })}
-                </div>
+              <div className="max-w-md">
+                <LessonPicker level={activeLevel} lessons={lessonsList.filter(lesson => lesson.level === activeLevel)}
+                  selected={pickedLessons} onSelect={togglePickedLesson} onClear={() => setPickedLessons([])} />
               </div>
             )}
           </div>
@@ -411,26 +327,8 @@ export default function QuizPage() {
                 <label className="block text-xs font-bold text-slate-600 mb-2">
                   Phạm vi bài học ({activeLevel})
                 </label>
-                <select
-                  value={selectedLesson}
-                  onChange={(e) => setSelectedLesson(e.target.value === 'all' ? 'all' : parseInt(e.target.value, 10))}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 bg-pink-50/40 text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 truncate cursor-pointer"
-                >
-                  <option value="all">Toàn bộ giáo trình cấp độ {activeLevel}</option>
-                  {lessonsList.length > 0 ? (
-                    lessonsList.map((l) => (
-                      <option key={l.lesson_number} value={l.lesson_number}>
-                        Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title}
-                      </option>
-                    ))
-                  ) : (
-                    fallbackLessons.map((n) => (
-                      <option key={n} value={n}>
-                        Bài {n < 10 ? `0${n}` : n}
-                      </option>
-                    ))
-                  )}
-                </select>
+                <LessonPicker level={activeLevel} lessons={lessonsList.filter(lesson => lesson.level === activeLevel)} selected={selectedLesson}
+                onSelect={setSelectedLesson} />
               </div>
 
               {/* Number of questions */}

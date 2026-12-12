@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../context/AppContext';
 import { speakJapanese, stopSpeaking } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -8,11 +8,11 @@ import MockExamReviewPanel from '../components/MockExamReviewPanel';
 import ChoukaiAudioPlayer from '../components/ChoukaiAudioPlayer';
 import {
   JLPT_OFFICIAL_SPECS,
-  EXAM_SESSIONS,
-  buildOfficialJlptExam,
   calculateOfficialJlptScore
 } from '../data/jlptPastExams';
-import { REAL_N5_EXAMS, buildRealN5PaperExam } from '../data/realJlptN5Exams';
+import { importedExamsForLevel, loadImportedExam } from '../data/importedJlptExams';
+import { canAccessJlptExam, subscribePlanChanges } from '../services/subscription';
+import { billingService } from '../services/api';
 import {
   Award,
   Clock,
@@ -29,7 +29,8 @@ import {
   ChevronLeft,
   LayoutGrid,
   X,
-  Coffee
+  Coffee,
+  Lock
 } from 'lucide-react';
 
 // TRANG THI THỬ JLPT — THIẾT KẾ MỚI TỐI GIẢN SÁNG CAO CẤP (CHUẨN THI THẬT TỪNG PHẦN)
@@ -96,15 +97,16 @@ function playJlptChime(onDone) {
 
 function renderJlptText(raw) {
   const text = String(raw || '');
-  const parts = text.split(/(【[^】]+】)/g);
+  const parts = text.split(/(【[^】]+】|<u>[^<]*<[/]u>|<b>[^<]*<[/]b>)/g);
   return parts.map(function (part, idx) {
-    if (part.startsWith('【') && part.endsWith('】')) {
+    if (part.startsWith('<b>')) return <strong key={idx}>{part.slice(3, -4)}</strong>;
+    if (part.startsWith('<u>') || (part.startsWith('【') && part.endsWith('】'))) {
       return (
         <span
           key={idx}
           className="underline decoration-2 decoration-pink-600 underline-offset-4 font-extrabold text-pink-900 mx-0.5"
         >
-          {part.slice(1, -1)}
+          {part.startsWith('<u>') ? part.slice(3, -4) : part.slice(1, -1)}
         </span>
       );
     }
@@ -112,10 +114,28 @@ function renderJlptText(raw) {
   });
 }
 
+function examHeaders() {
+  const token = localStorage.getItem('nihongo_token');
+  return token ? { Authorization: 'Bearer ' + token } : {};
+}
+
 export default function MockExamPage() {
-  const { currentLevel, user } = useApp();
+  const { currentLevel, user, setActiveTab } = useApp();
+  const [examAudioUrl, setExamAudioUrl] = useState('');
+  useEffect(() => () => { if (examAudioUrl) URL.revokeObjectURL(examAudioUrl); }, [examAudioUrl]);
+  const [customExams, setCustomExams] = useState([]);
+  const [loadingExam, setLoadingExam] = useState('');
+  const [examError, setExamError] = useState('');
+  const requestRef = useRef(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/api/custom-exams', { headers: examHeaders(), signal: controller.signal })
+      .then(response => response.ok ? response.json() : Promise.reject())
+      .then(data => setCustomExams(data.items))
+      .catch(() => { if (!controller.signal.aborted) setExamError('Chưa tải được danh sách đề do quản trị viên thêm.'); });
+    return () => { controller.abort(); requestRef.current += 1; };
+  }, [user]);
   const [examLevel, setExamLevel] = useState(currentLevel || 'N5');
-  const [sessionId, setSessionId] = useState(EXAM_SESSIONS[0].id);
   const [phase, setPhase] = useState('lobby'); // 'lobby' | 'exam' | 'transition' | 'result'
   const [exam, setExam] = useState(null);
   const [sectionIdx, setSectionIdx] = useState(0);
@@ -123,8 +143,12 @@ export default function MockExamPage() {
   const [answers, setAnswers] = useState({});
   const [sectionTimeLeft, setSectionTimeLeft] = useState(0);
   const [breakTimeLeft, setBreakTimeLeft] = useState(300);
+  const [deadline, setDeadline] = useState(0);
   const [playCountMap, setPlayCountMap] = useState({});
   const [playingUid, setPlayingUid] = useState(null);
+  const playbackVersion = useRef(0);
+  const playbackTimer = useRef(null);
+  const questionAudio = useRef(null);
   const [showReview, setShowReview] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [historyMap, setHistoryMap] = useState(loadMockHistory);
@@ -133,48 +157,96 @@ export default function MockExamPage() {
   const totalMinutes = spec.sections.reduce(function (sum, s) { return sum + s.minutes; }, 0);
 
   useEffect(function () {
-    return function () { stopSpeaking(); };
-  }, []);
+    billingService.getStatus().catch(function () {});
+    const unsub = subscribePlanChanges(function () {
+      setHistoryMap(loadMockHistory());
+    });
+    return function () { unsub(); cancelListening(); };
+  }, [user]);
 
   useEffect(function () {
-    if (phase !== 'exam' || !exam) return;
-    const iv = setInterval(function () {
-      setSectionTimeLeft(function (prev) {
-        if (prev <= 1) {
-          clearInterval(iv);
-          handleFinishCurrentSection(true);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return function () { clearInterval(iv); };
-  }, [phase, exam, sectionIdx]);
+    if (!deadline || (phase !== 'exam' && phase !== 'transition')) return;
+    const setTimeLeft = phase === 'exam' ? setSectionTimeLeft : setBreakTimeLeft;
+    function updateClock() {
+      setTimeLeft(Math.max(0, Math.ceil((deadline - Date.now()) / 1000)));
+    }
+    updateClock();
+    const timer = setInterval(updateClock, 250);
+    document.addEventListener('visibilitychange', updateClock);
+    return function () {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', updateClock);
+    };
+  }, [phase, deadline]);
 
-  // Đồng hồ nghỉ giải lao 5 phút giữa các phần thi (tự vào phần mới khi hết giờ, có thể bỏ qua ngay)
   useEffect(function () {
-    if (phase !== 'transition' || !exam) return;
-    setBreakTimeLeft(300);
-    const id = setInterval(function () {
-      setBreakTimeLeft(function (prev) {
-        if (prev <= 1) {
-          clearInterval(id);
-          handleEnterNextSection();
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return function () { clearInterval(id); };
-  }, [phase, sectionIdx, exam]);
+    if (phase === 'exam' && sectionTimeLeft === 0) handleFinishCurrentSection(true);
+    if (phase === 'transition' && breakTimeLeft === 0) handleEnterNextSection();
+  }, [phase, sectionTimeLeft, breakTimeLeft]);
 
-  function startOfficialExam(targetSessionId) {
-    const sid = targetSessionId || sessionId;
-    setSessionId(sid);
+  async function startOfficialExam(targetSessionId) {
+    const sid = targetSessionId;
+    if (loadingExam) return;
+    setExamError('');
+    const custom = customExams.find(item => item.id === sid && item.level === examLevel);
+    const list = importedExamsForLevel(examLevel);
+    const targetIdx = list.findIndex(function (item) { return item.id === sid; });
+    if (targetIdx >= 0 && !canAccessJlptExam(targetIdx)) {
+      sounds.playWrong();
+      setActiveTab('pricing');
+      return;
+    }
     sounds.playLevelUp();
-    stopSpeaking();
-    const isRealN5 = examLevel === 'N5' && REAL_N5_EXAMS.some(function (e) { return e.id === sid; });
-    const built = isRealN5 ? buildRealN5PaperExam(sid) : buildOfficialJlptExam(examLevel, sid);
+    cancelListening();
+    let built;
+    let audioUrl = '';
+    if (custom || targetIdx >= 0) {
+      const requestId = ++requestRef.current;
+      setLoadingExam(sid);
+      try {
+        if (!custom) {
+          built = await loadImportedExam(list[targetIdx], examHeaders());
+          if (requestId !== requestRef.current) return;
+        } else {
+          const response = await fetch('/api/custom-exams/' + sid, { headers: examHeaders() });
+          if (requestId !== requestRef.current) return;
+          if (response.status === 401 || response.status === 403) { setActiveTab('pricing'); return; }
+          if (!response.ok) throw Error();
+          const { item, files } = await response.json();
+          if (requestId !== requestRef.current) return;
+          if (files?.audio) {
+            const audio = await fetch('/api/custom-exams/' + sid + '/file/audio', { headers: examHeaders() });
+            if (!audio.ok) throw Error();
+            const blob = await audio.blob();
+            if (requestId !== requestRef.current) return;
+            audioUrl = URL.createObjectURL(blob);
+          }
+          const customSpec = JLPT_OFFICIAL_SPECS[item.level];
+          built = {
+            paperAvailable: Boolean(files?.paper), level: item.level, sessionId: sid, sessionCode: 'HYPER', sessionLabel: item.title, spec: customSpec,
+            sections: item.sections.map(section => ({
+              ...customSpec.sections.find(spec => spec.id === section.id), ...section,
+              ...(section.id === 'listen' && audioUrl ? { audioUrl } : {}),
+              questions: section.questions.map((q, index) => ({
+                ...q, uid: section.id + '_' + index, num: index + 1, sectionId: section.id
+              }))
+            }))
+          };
+        }
+      } catch (error) {
+        if (requestId === requestRef.current && (error.status === 401 || error.status === 403)) {
+          setActiveTab('pricing');
+          return;
+        }
+        if (requestId === requestRef.current) setExamError('Không mở được đề. Đề có thể đã được ẩn hoặc đã xóa.');
+        return;
+      } finally {
+        if (requestId === requestRef.current) setLoadingExam('');
+      }
+    } else {
+      return;
+    }
+    setExamAudioUrl(audioUrl);
     setExam(built);
     setSectionIdx(0);
     setQuestionIdx(0);
@@ -184,10 +256,25 @@ export default function MockExamPage() {
     setShowReview(false);
     setMobileSheetOpen(false);
     setSectionTimeLeft(built.sections[0].minutes * 60);
+    setDeadline(Date.now() + built.sections[0].minutes * 60000);
     setPhase('exam');
   }
 
+  async function downloadExamPaper() {
+    try {
+      const response = await fetch('/api/custom-exams/' + exam.sessionId + '/file/paper', { headers: examHeaders() });
+      if (!response.ok) throw Error();
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'de-jlpt-' + exam.level.toLowerCase() + '.pdf';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch { setExamError('Chưa tải được bản đề PDF.'); }
+  }
+
   function handleSelectAnswer(uid, opt) {
+    if (Date.now() >= deadline) return;
     sounds.playFlip();
     setAnswers(function (prev) {
       const next = Object.assign({}, prev);
@@ -196,19 +283,40 @@ export default function MockExamPage() {
     });
   }
 
+  function cancelListening() {
+    playbackVersion.current += 1;
+    clearTimeout(playbackTimer.current);
+    questionAudio.current?.pause();
+    questionAudio.current = null;
+    stopSpeaking();
+  }
+
   function handlePlayListening(q) {
     const used = playCountMap[q.uid] || 0;
-    if (used >= 2) return;
-    stopSpeaking();
+    if (used >= 2 || Date.now() >= deadline) return;
+    cancelListening();
+    const version = playbackVersion.current;
     setPlayingUid(q.uid);
     setPlayCountMap(function (prev) {
       const next = Object.assign({}, prev);
       next[q.uid] = used + 1;
       return next;
     });
+    if (q.audioUrl) {
+      const audio = new Audio(q.audioUrl);
+      questionAudio.current = audio;
+      const finish = () => {
+        if (version === playbackVersion.current) setPlayingUid(null);
+      };
+      audio.addEventListener('ended', finish, { once: true });
+      audio.addEventListener('error', finish, { once: true });
+      audio.play().catch(finish);
+      return;
+    }
     playJlptChime(function () {
+      if (version !== playbackVersion.current) return;
       speakJapanese(q.audioScript, null, 0.94);
-      setTimeout(function () {
+      playbackTimer.current = setTimeout(function () {
         setPlayingUid(function (cur) { return cur === q.uid ? null : cur; });
       }, 9000);
     });
@@ -216,12 +324,18 @@ export default function MockExamPage() {
 
   function handleFinishCurrentSection(autoTimeout) {
     if (!exam) return;
-    stopSpeaking();
+    if (!autoTimeout) {
+      const remaining = exam.sections[sectionIdx].questions.filter(q => !answers[q.uid]).length;
+      if (remaining && !window.confirm('Còn ' + remaining + ' câu chưa trả lời. Bạn muốn kết thúc phần này?')) return;
+    }
+    cancelListening();
     setPlayingUid(null);
     setMobileSheetOpen(false);
     if (!autoTimeout) sounds.playCorrect();
 
     if (sectionIdx + 1 < exam.sections.length) {
+      setBreakTimeLeft(300);
+      setDeadline(Date.now() + 300000);
       setPhase('transition');
     } else {
       sounds.playLevelUp();
@@ -244,17 +358,17 @@ export default function MockExamPage() {
     setSectionIdx(nextIdx);
     setQuestionIdx(0);
     setSectionTimeLeft(exam.sections[nextIdx].minutes * 60);
+    setDeadline(Date.now() + exam.sections[nextIdx].minutes * 60000);
     setPhase('exam');
   }
 
   const currentSection = exam && exam.sections[sectionIdx] ? exam.sections[sectionIdx] : null;
   const currentQ = currentSection && currentSection.questions[questionIdx] ? currentSection.questions[questionIdx] : null;
   const result = phase === 'result' && exam ? calculateOfficialJlptScore(exam, answers) : null;
-  const selectedSession = EXAM_SESSIONS.find(function (s) { return s.id === sessionId; }) || EXAM_SESSIONS[0];
 
   // ══════════════════ 1. SẢNH CHỌN ĐỀ THI TỐI GIẢN, TINH TẾ ══════════════════
   if (phase === 'lobby') {
-    const activeSessions = examLevel === 'N5' ? REAL_N5_EXAMS : EXAM_SESSIONS;
+    const activeSessions = [...importedExamsForLevel(examLevel), ...customExams.filter(item => item.level === examLevel)];
     let completedCount = 0;
     activeSessions.forEach(function (ss) {
       if (historyMap[examLevel + '_' + ss.id]) completedCount += 1;
@@ -269,9 +383,7 @@ export default function MockExamPage() {
               Thi thử JLPT {examLevel}
             </h1>
             <p className="text-xs text-slate-500 mt-0.5 mb-0">
-              {examLevel === 'N5'
-                ? activeSessions.length + ' đề thi thật các năm kèm file nghe gốc | Đã làm ' + completedCount + '/' + activeSessions.length
-                : activeSessions.length + ' đề chuẩn JEES | Đã làm ' + completedCount + '/' + activeSessions.length}
+              {activeSessions.length + ' đề thi thử | Đã làm ' + completedCount + '/' + activeSessions.length}
             </p>
           </div>
 
@@ -282,6 +394,7 @@ export default function MockExamPage() {
                 <button
                   key={lv}
                   type="button"
+                  disabled={Boolean(loadingExam)}
                   onClick={function () { sounds.playFlip(); setExamLevel(lv); }}
                   className={
                     'min-w-[46px] min-h-[34px] px-3 text-xs font-extrabold transition-all cursor-pointer ' +
@@ -322,33 +435,41 @@ export default function MockExamPage() {
           </div>
         </div>
 
-        {/* Lưới thẻ đề thi thật sáng sạch, bấm là vào thi ngay */}
+        {/* Lưới thẻ đề thi thật sáng sạch, áp dụng mở khóa theo gói nâng cấp */}
+        {examError && <p className="study-notice" role="alert">{examError}</p>}
+        {loadingExam && <p role="status">Đang mở đề thi…</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-          {activeSessions.map(function (ss) {
+          {activeSessions.map(function (ss, idx) {
+            const unlocked = ss.custom ? !ss.locked : canAccessJlptExam(idx);
             const record = historyMap[examLevel + '_' + ss.id];
             const cardMinutes = ss.sections
               ? ss.sections.reduce(function (acc, sc) { return acc + sc.minutes; }, 0)
-              : totalMinutes;
+              : ss.minutes ?? totalMinutes;
             const cardQCount = ss.sections
               ? ss.sections.reduce(function (acc, sc) { return acc + sc.questions.length; }, 0)
-              : null;
+              : ss.questionCount ?? null;
             return (
               <div
                 key={ss.id}
-                className="ui-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-4 relative overflow-hidden group"
+                className={'ui-card-interactive p-4 sm:p-5 flex flex-col justify-between gap-4 relative overflow-hidden group ' + (!unlocked ? 'opacity-90' : '')}
               >
                 <div
                   className={
                     'absolute left-0 top-0 bottom-0 w-1 ' +
-                    (record ? (record.passed ? 'bg-emerald-500' : 'bg-rose-400') : 'bg-rose-500/85')
+                    (!unlocked ? 'bg-stone-300' : record ? (record.passed ? 'bg-emerald-500' : 'bg-rose-400') : 'bg-[#14274e]')
                   }
                 />
 
                 <div className="pl-2 space-y-2">
                   <div className="flex items-center justify-between gap-2 min-h-[22px]">
-                    <span className="text-[11px] font-bold text-slate-400">{ss.code} | {ss.year}</span>
+                    <span className="text-[11px] font-bold text-slate-400">{ss.code}{ss.year ? ' | ' + ss.year : ''}</span>
                     <div className="flex items-center gap-1.5">
-                      {record ? (
+                      {!unlocked ? (
+                        <span className="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-extrabold inline-flex items-center gap-1">
+                          <Lock size={10} />
+                          <span>Gói nâng cấp</span>
+                        </span>
+                      ) : record ? (
                         <span className={'px-2 py-0.5 rounded text-[10px] font-extrabold ' + (record.passed ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700')}>
                           {record.score}/180
                         </span>
@@ -356,7 +477,7 @@ export default function MockExamPage() {
                     </div>
                   </div>
 
-                  <h3 className="text-sm font-extrabold text-slate-900 leading-snug mb-0 group-hover:text-rose-700 transition-colors">
+                  <h3 className="text-sm font-extrabold text-slate-900 leading-snug mb-0 group-hover:text-[#14274e] transition-colors">
                     {ss.label}
                   </h3>
 
@@ -366,14 +487,26 @@ export default function MockExamPage() {
                 </div>
 
                 <div className="pl-2">
-                  <button
-                    type="button"
-                    onClick={function () { startOfficialExam(ss.id); }}
-                    className="w-full min-h-[40px] rounded-xl bg-slate-50 group-hover:bg-rose-600 text-slate-800 group-hover:text-white border border-slate-200 group-hover:border-rose-600 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
-                  >
-                    <Play size={13} fill="currentColor" />
-                    <span>{record ? 'Thi lại' : 'Vào phòng thi'}</span>
-                  </button>
+                  {unlocked ? (
+                    <button
+                      type="button"
+                      disabled={Boolean(loadingExam)}
+                      onClick={function () { startOfficialExam(ss.id); }}
+                      className="w-full min-h-[40px] rounded-xl bg-[#faf7f0] group-hover:bg-[#14274e] text-[#14274e] group-hover:text-white border border-stone-300 group-hover:border-[#14274e] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      <Play size={13} fill="currentColor" />
+                      <span>{record ? 'Thi lại' : 'Vào phòng thi'}</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={function () { sounds.playFlip(); setActiveTab('pricing'); }}
+                      className="w-full min-h-[40px] rounded-xl bg-white hover:bg-[#14274e] text-[#14274e] hover:text-white border border-stone-300 hover:border-[#14274e] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer"
+                    >
+                      <Lock size={13} />
+                      <span>Mở khóa đề thi</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -413,7 +546,7 @@ export default function MockExamPage() {
 
           <div className="w-full h-1.5 rounded-full bg-amber-100 overflow-hidden">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-500 transition-all duration-500"
+              className="h-full rounded-full bg-primary transition-[width] duration-500 ease-out"
               style={{ width: breakPercent + '%' }}
             />
           </div>
@@ -433,7 +566,7 @@ export default function MockExamPage() {
           <button
             type="button"
             onClick={handleEnterNextSection}
-            className="w-full min-h-[42px] rounded-xl bg-gradient-to-r from-rose-600 to-pink-600 hover:brightness-105 text-white font-extrabold text-xs sm:text-sm shadow-lotus inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+            className="w-full min-h-[42px] rounded-xl ui-button-primary text-white font-extrabold text-xs sm:text-sm shadow-lotus inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
           >
             <span>Bỏ qua giải lao, thi phần tiếp ngay</span>
             <ChevronRight size={15} />
@@ -443,7 +576,7 @@ export default function MockExamPage() {
     );
   }
 
-  // ══════════════════ 3. PHÒNG THI GIẤY ẢO HYPER ĐỒNG BỘ HOÀN CHỈNH (PHẦN 1, 2, 3) ══════════════════
+
   if (phase === 'exam' && exam && currentSection) {
     const answeredInSection = currentSection.questions.filter(function (q) { return Boolean(answers[q.uid]); }).length;
     const isLastSection = sectionIdx === exam.sections.length - 1;
@@ -497,7 +630,7 @@ export default function MockExamPage() {
       if (typeof document !== 'undefined') {
         const el = document.getElementById('jlpt-q-' + uid);
         if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'center' });
         }
       }
     }
@@ -505,7 +638,7 @@ export default function MockExamPage() {
     function scrollToListeningPage(pIdx) {
       if (typeof document !== 'undefined') {
         const el = document.getElementById('choukai-page-' + pIdx);
-        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (el) el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
       }
     }
 
@@ -598,9 +731,11 @@ export default function MockExamPage() {
     }
 
     return (
-      <div className="space-y-4 max-w-7xl mx-auto pb-24 page-reveal">
+      <div className="exam-room space-y-4 max-w-7xl mx-auto pb-24 page-reveal">
+        {exam.paperAvailable && <button type="button" className="study-action" onClick={downloadExamPaper}>Tải bản đề PDF</button>}
+        {examError && <p role="alert" className="study-notice">{examError}</p>}
         {/* Thanh trạng thái & Bộ đếm thời gian đồng bộ cho cả 3 phần */}
-        <div className="sticky top-2 z-30 rounded-xl border border-stone-300 bg-white/95 backdrop-blur-md shadow-sm px-4 sm:px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
+        <div className="exam-toolbar z-20 rounded-xl border border-stone-300 bg-white/95 backdrop-blur-md shadow-sm px-4 sm:px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="px-2.5 py-1 rounded-lg bg-[#14274e] text-white text-xs font-black shrink-0">
               HYPER {exam.level}{exam.sessionCode ? ' | ' + exam.sessionCode : ''}
@@ -631,6 +766,7 @@ export default function MockExamPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              aria-expanded={mobileSheetOpen}
               onClick={function () { setMobileSheetOpen(!mobileSheetOpen); }}
               className="lg:hidden min-h-[36px] px-3 rounded-lg bg-[#faf7f0] border border-stone-300 text-[#14274e] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
             >
@@ -653,7 +789,7 @@ export default function MockExamPage() {
           <div className="lg:hidden rounded-xl bg-white border border-stone-300 shadow-sm p-4 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-stone-200">
               <span className="text-xs font-extrabold text-[#14274e]">Phiếu trả lời Phần {sectionIdx + 1} (解答用紙)</span>
-              <button type="button" onClick={function () { setMobileSheetOpen(false); }} className="p-1 text-stone-500 cursor-pointer">
+              <button type="button" aria-label="Đóng phiếu trả lời" onClick={function () { setMobileSheetOpen(false); }} className="p-1 text-stone-500 cursor-pointer">
                 <X size={16} />
               </button>
             </div>
@@ -666,7 +802,7 @@ export default function MockExamPage() {
           <div className="lg:col-span-8 space-y-3.5">
             {/* Trình phát băng nghe Choukai cố định khi ở Phần 3 có file nghe gốc */}
             {currentSection.audioUrl && (
-              <div className="sticky top-20 z-20">
+              <div className="exam-audio z-10">
                 <ChoukaiAudioPlayer
                   src={currentSection.audioUrl}
                   title={exam.sessionLabel}
@@ -767,6 +903,7 @@ export default function MockExamPage() {
                                         <button
                                           key={num}
                                           type="button"
+                                          aria-pressed={answers[q.uid] === num}
                                           onClick={function () { handleSelectAnswer(q.uid, num); }}
                                           className={
                                             'h-10 rounded-xl text-xs font-extrabold border transition-all cursor-pointer flex items-center justify-center gap-1.5 ' +
@@ -824,7 +961,8 @@ export default function MockExamPage() {
                                     <button
                                       key={num}
                                       type="button"
-                                      onClick={function () { handleSelectAnswer(q.uid, num); }}
+                                      aria-pressed={answers[q.uid] === num}
+                                          onClick={function () { handleSelectAnswer(q.uid, num); }}
                                       className={
                                         'h-10 rounded-xl text-xs font-extrabold border transition-all cursor-pointer flex items-center justify-center ' +
                                         (active
@@ -867,6 +1005,10 @@ export default function MockExamPage() {
                               </div>
                             )}
                           </div>
+                        )}
+
+                        {showMondaiBanner && q.instruction && (
+                          <p className="font-jp text-xs text-slate-600">{q.instruction}</p>
                         )}
 
                         {q.passage && (
@@ -926,7 +1068,7 @@ export default function MockExamPage() {
                                 {usedAudio === 0 ? 'Nghe' : usedAudio === 1 ? 'Nghe lại' : 'Hết lượt'}
                               </button>
                             </div>
-                            <JlptListeningArtwork question={q} />
+                            {!q.audioUrl && <JlptListeningArtwork question={q} />}
                           </div>
                         )}
 
@@ -961,6 +1103,7 @@ export default function MockExamPage() {
                               <button
                                 key={oIdx}
                                 type="button"
+                                aria-pressed={isSelected}
                                 onClick={function () {
                                   setQuestionIdx(idx);
                                   handleSelectAnswer(q.uid, opt);
@@ -1009,7 +1152,7 @@ export default function MockExamPage() {
           </div>
 
           {/* CỘT PHẢI: PHIẾU TRẢ LỜI ĐỒNG BỘ HOÀN CHỈNH (解答用紙) CHO CẢ 3 PHẦN */}
-          <aside className="hidden lg:block lg:col-span-4 sticky top-20">
+          <aside className="hidden lg:block lg:col-span-4 exam-sheet">
             <div className="rounded-xl bg-white border border-stone-300 p-4 space-y-3.5 shadow-xs">
               <div className="flex items-center justify-between pb-2.5 border-b border-stone-200">
                 <div>

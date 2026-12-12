@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { stopSpeaking } from '../../services/api';
 import { sounds } from '../../services/sounds';
 import {
   LogOut,
@@ -68,6 +69,30 @@ export default function FullscreenGameShell({
   const [isBrowserFs, setIsBrowserFs] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const exitDialogRef = useRef(null);
+  const stayButtonRef = useRef(null);
+  const wasPausedBeforeExit = useRef(false);
+  const wasPausedBeforeGuide = useRef(false);
+
+  useEffect(() => {
+    const dialog = exitDialogRef.current;
+    if (!dialog) return;
+    if (showExitConfirm && !dialog.open) {
+      dialog.showModal();
+      stayButtonRef.current?.focus();
+    }
+    if (!showExitConfirm && dialog.open) dialog.close();
+  }, [showExitConfirm]);
+
+  function closeGuide() {
+    setShowGuide(false);
+    onTogglePause?.(wasPausedBeforeGuide.current);
+  }
+
+  function cancelExit() {
+    setShowExitConfirm(false);
+    onTogglePause?.(wasPausedBeforeExit.current);
+  }
 
   // Khóa cuộn trang web bên dưới & lắng nghe trạng thái Fullscreen trình duyệt
   useEffect(function () {
@@ -77,30 +102,36 @@ export default function FullscreenGameShell({
     function onFsChange() {
       setIsBrowserFs(Boolean(document.fullscreenElement));
     }
-    function onKeyDown(e) {
-      if (e.key === 'Escape' && !document.fullscreenElement) {
-        if (showGuide) {
-          setShowGuide(false);
-        } else if (isPlaying && !paused) {
-          if (typeof onTogglePause === 'function') onTogglePause(true);
-        }
-      }
-    }
     document.addEventListener('fullscreenchange', onFsChange);
-    window.addEventListener('keydown', onKeyDown);
 
     return function () {
       document.body.style.overflow = prevOverflow;
       document.removeEventListener('fullscreenchange', onFsChange);
-      window.removeEventListener('keydown', onKeyDown);
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(function () {});
       }
-      if (typeof window !== 'undefined' && window.speechSynthesis) {
-        window.speechSynthesis.cancel();
-      }
+      stopSpeaking();
     };
   }, []);
+
+  useEffect(() => {
+    function onKeyDown(event) {
+      if (event.key !== 'Escape' || showExitConfirm || document.fullscreenElement) return;
+      if (showGuide) closeGuide();
+      else if (isPlaying) onTogglePause?.(!paused);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showGuide, showExitConfirm, isPlaying, paused, onTogglePause]);
+
+  useEffect(() => {
+    if (!isPlaying || paused || !onTogglePause) return;
+    function pauseWhenHidden() {
+      if (document.hidden) onTogglePause(true);
+    }
+    document.addEventListener('visibilitychange', pauseWhenHidden);
+    return () => document.removeEventListener('visibilitychange', pauseWhenHidden);
+  }, [isPlaying, paused, onTogglePause]);
 
   function handleToggleSound() {
     const next = !muted;
@@ -122,6 +153,7 @@ export default function FullscreenGameShell({
   function handleRequestExit() {
     sounds.playFlip();
     if (isPlaying) {
+      wasPausedBeforeExit.current = paused;
       if (typeof onTogglePause === 'function') onTogglePause(true);
       setShowExitConfirm(true);
     } else {
@@ -130,9 +162,7 @@ export default function FullscreenGameShell({
   }
 
   function doCleanExit() {
-    if (typeof window !== 'undefined' && window.speechSynthesis) {
-      window.speechSynthesis.cancel();
-    }
+    stopSpeaking();
     if (document.fullscreenElement && document.exitFullscreen) {
       document.exitFullscreen().catch(function () {});
     }
@@ -142,7 +172,7 @@ export default function FullscreenGameShell({
 
   const shell = (
     <div
-      className="fixed inset-0 z-[200] flex flex-col overflow-hidden animate-in fade-in duration-200"
+      className="game-shell-entry game-safe-shell fixed inset-0 z-[200] flex flex-col overflow-hidden"
       style={{
         background: 'linear-gradient(165deg, #fbfaf8 0%, #f4f8fb 55%, #fdf6f8 100%)'
       }}
@@ -156,7 +186,7 @@ export default function FullscreenGameShell({
       {/* Thanh công cụ tối giản, gọn gàng, chuẩn UI/UX sản phẩm thật */}
       <header className="relative z-20 shrink-0 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-3 sm:px-6 py-2.5">
         <div className="max-w-5xl mx-auto flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0">
+          <div className="flex w-full items-center gap-2.5 sm:w-auto sm:gap-3.5 min-w-0">
             <button
               type="button"
               onClick={handleRequestExit}
@@ -169,7 +199,7 @@ export default function FullscreenGameShell({
 
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate mb-0">
+                <h2 className="min-w-0 break-words text-sm sm:text-base font-extrabold text-slate-900 tracking-tight mb-0">
                   {game ? game.title : 'TRÒ CHƠI JLPT'}
                 </h2>
                 <span className="px-2 py-0.5 bg-slate-100 text-slate-700 text-[11px] font-bold rounded">
@@ -186,9 +216,9 @@ export default function FullscreenGameShell({
           </div>
 
           {/* Phải: Chế độ, Tốc độ, Tạm dừng, Chơi lại, Âm thanh, Hướng dẫn, Fullscreen */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div className="game-actions flex w-full min-w-0 flex-wrap items-center gap-1 sm:w-auto sm:gap-2 [&_button]:touch-manipulation">
             {showSpeedControl && onChangeSpeed && (
-              <div className="hidden md:flex items-center bg-slate-50 border border-slate-200 p-0.5 text-[11px] font-extrabold">
+              <div className="flex max-w-full items-center bg-slate-50 border border-slate-200 p-0.5 text-[11px] font-extrabold">
                 <span className="px-1.5 text-slate-500 inline-flex items-center gap-1">
                   <Gauge size={12} />
                 </span>
@@ -223,7 +253,7 @@ export default function FullscreenGameShell({
                   onChangePlayMode(playMode === 'challenge' ? 'practice' : 'challenge');
                 }}
                 className={
-                  'hidden sm:inline-flex min-h-[36px] px-2.5 text-[11px] font-extrabold items-center gap-1 border transition-colors cursor-pointer ' +
+                  'inline-flex min-h-[36px] px-2.5 text-[11px] font-extrabold items-center gap-1 border transition-colors cursor-pointer ' +
                   (playMode === 'challenge'
                     ? 'bg-amber-50 border-amber-300 text-amber-800'
                     : 'bg-emerald-50 border-emerald-200 text-emerald-800')
@@ -277,7 +307,7 @@ export default function FullscreenGameShell({
 
             <button
               type="button"
-              onClick={function () { sounds.playFlip(); setShowGuide(true); }}
+              onClick={function () { sounds.playFlip(); wasPausedBeforeGuide.current = paused; if (isPlaying) onTogglePause?.(true); setShowGuide(true); }}
               aria-label="Hướng dẫn chơi"
               title="Hướng dẫn chơi"
               className="min-h-[36px] min-w-[36px] px-2 bg-white hover:bg-amber-50 border border-slate-200 text-slate-700 inline-flex items-center justify-center cursor-pointer"
@@ -288,9 +318,10 @@ export default function FullscreenGameShell({
             <button
               type="button"
               onClick={handleToggleBrowserFullscreen}
+              disabled={!document.fullscreenEnabled && !isBrowserFs}
               aria-label={isBrowserFs ? 'Thu nhỏ màn hình' : 'Toàn màn hình trình duyệt'}
               title={isBrowserFs ? 'Thu nhỏ màn hình' : 'Toàn màn hình trình duyệt'}
-              className="hidden sm:inline-flex min-h-[36px] min-w-[36px] px-2 bg-white hover:bg-sky-50 border border-slate-200 text-slate-700 items-center justify-center cursor-pointer"
+              className="inline-flex min-h-[36px] min-w-[36px] px-2 bg-white hover:bg-sky-50 border border-slate-200 text-slate-700 items-center justify-center cursor-pointer"
             >
               {isBrowserFs ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
             </button>
@@ -300,15 +331,15 @@ export default function FullscreenGameShell({
 
       {/* Vùng hiển thị trò chơi chính rộng tối đa */}
       <main className="relative z-10 flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-4 sm:py-5 flex flex-col items-center">
-        <div className="w-full max-w-5xl my-auto">
+          <div className="w-full min-w-0 max-w-5xl sm:my-auto">
           {children}
         </div>
       </main>
 
       {/* Overlay Tạm dừng (Màu sáng cao cấp) */}
       {paused && !showExitConfirm && !showGuide && (
-        <div className="fixed inset-0 z-[130] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white border border-pink-200 shadow-2xl rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center space-y-5">
+        <div className="fixed inset-0 learner-dialog-backdrop z-[130] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="game-panel-reveal bg-white border border-pink-200 shadow-xl rounded-3xl p-4 sm:p-8 max-w-sm w-full max-h-full overflow-y-auto text-center space-y-5">
             <div className="w-14 h-14 mx-auto rounded-2xl bg-pink-50 border border-pink-200 flex items-center justify-center text-pink-600">
               <Pause size={26} />
             </div>
@@ -322,7 +353,7 @@ export default function FullscreenGameShell({
               <button
                 type="button"
                 onClick={function () { sounds.playFlip(); onTogglePause(false); }}
-                className="w-full min-h-[46px] bg-gradient-to-r from-pink-600 to-rose-500 text-white font-black text-sm shadow-md hover:brightness-105 cursor-pointer inline-flex items-center justify-center gap-2"
+                className="w-full min-h-[46px] ui-button-primary text-white font-black text-sm cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 <Play size={16} fill="white" />
                 <span>Tiếp tục chơi</span>
@@ -339,7 +370,7 @@ export default function FullscreenGameShell({
               )}
               <button
                 type="button"
-                onClick={doCleanExit}
+                onClick={handleRequestExit}
                 className="w-full min-h-[42px] bg-slate-100 hover:bg-slate-200 text-slate-700 font-extrabold text-xs cursor-pointer"
               >
                 Thoát về bản đồ màn
@@ -350,52 +381,41 @@ export default function FullscreenGameShell({
       )}
 
       {/* Hộp thoại Xác nhận thoát game khi đang chơi dở — Nền kính mờ sáng, không màu tối */}
-      {showExitConfirm && (
-        <div className="fixed inset-0 z-[140] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white border border-rose-200 shadow-2xl rounded-3xl p-6 max-w-sm w-full text-center space-y-4">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-center text-rose-600">
-              <LogOut size={22} />
-            </div>
-            <div>
-              <h3 className="text-lg font-black text-slate-900">Thoát trò chơi hiện tại?</h3>
-              <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                Lượt chơi màn {stage} vẫn đang diễn ra. Nếu thoát ngay bây giờ, tiến độ của lượt này sẽ không được lưu.
-              </p>
-            </div>
-            <div className="flex gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={function () {
-                  setShowExitConfirm(false);
-                  if (typeof onTogglePause === 'function') onTogglePause(false);
-                }}
-                className="flex-1 min-h-[42px] bg-pink-600 hover:bg-pink-700 text-white font-black text-xs cursor-pointer"
-              >
-                Ở lại chơi tiếp
-              </button>
-              <button
-                type="button"
-                onClick={doCleanExit}
-                className="flex-1 min-h-[42px] bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-black text-xs cursor-pointer"
-              >
-                Thoát game
-              </button>
-            </div>
+      <dialog ref={exitDialogRef} className="game-exit-dialog" aria-labelledby="game-exit-title"
+        aria-describedby="game-exit-description" onCancel={event => {
+          event.preventDefault();
+          cancelExit();
+        }}>
+        <div className="flex items-start gap-3">
+          <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-rose-50 text-rose-700" aria-hidden="true">
+            <LogOut size={19} />
+          </div>
+          <div>
+            <h3 id="game-exit-title" className="text-lg font-extrabold">Thoát trò chơi?</h3>
+            <p id="game-exit-description" className="mt-1 text-sm leading-relaxed text-slate-600">
+              {stage ? 'Tiến độ của lượt chơi màn ' + stage + ' sẽ không được lưu khi thoát.' : 'Tiến độ của lượt chơi này sẽ không được lưu khi thoát.'}
+            </p>
           </div>
         </div>
-      )}
+        <div className="mt-5 flex flex-wrap justify-end gap-2">
+          <button type="button" className="study-action" onClick={doCleanExit}>Thoát game</button>
+          <button type="button" className="study-action study-action-primary" ref={stayButtonRef} onClick={cancelExit}>
+            Ở lại chơi tiếp
+          </button>
+        </div>
+      </dialog>
 
       {/* Hộp thoại Hướng dẫn chơi — Nền kính mờ sáng */}
       {showGuide && (
-        <div className="fixed inset-0 z-[140] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white border border-pink-200 shadow-2xl rounded-3xl p-6 max-w-md w-full space-y-4">
+        <div className="fixed inset-0 learner-dialog-backdrop z-[140] bg-white/75 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in duration-200">
+          <div className="bg-white border border-pink-200 shadow-2xl rounded-3xl p-4 sm:p-6 max-w-md w-full max-h-full overflow-y-auto space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-black text-slate-900 mb-0">
                 Hướng dẫn: {game ? game.title : ''}
               </h3>
               <button
                 type="button"
-                onClick={function () { setShowGuide(false); }}
+                onClick={closeGuide}
                 className="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
                 aria-label="Đóng hướng dẫn"
               >
@@ -412,8 +432,8 @@ export default function FullscreenGameShell({
             </ul>
             <button
               type="button"
-              onClick={function () { setShowGuide(false); }}
-              className="w-full min-h-[42px] bg-pink-600 hover:bg-pink-700 text-white font-black text-xs cursor-pointer"
+              onClick={closeGuide}
+              className="w-full min-h-[42px] ui-button-primary text-white font-black text-xs cursor-pointer"
             >
               Đã hiểu, sẵn sàng chơi!
             </button>

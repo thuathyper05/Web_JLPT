@@ -7,7 +7,7 @@ import GameLevelMap from '../components/games/GameLevelMap.jsx';
 import GameScenes from '../components/games/GameScenes.jsx';
 import FullscreenGameShell from '../components/games/FullscreenGameShell.jsx';
 import WordMatchPage from './WordMatchPage.jsx';
-import { Gamepad2, Star, Trophy } from 'lucide-react';
+import { ArrowUpRight, AudioLines, Route, Star, Trophy } from 'lucide-react';
 
 // Trung tâm Trò chơi tiếng Nhật đồ họa đẹp (15 trò chơi chia 2 nhóm GIẢI TRÍ & SUY LUẬN, có Bản đồ chọn màn 3 sao & Toàn màn hình sáng)
 // ZERO ARROWS RULE: Tuyệt đối không dùng ký tự mũi tên
@@ -16,7 +16,7 @@ const STORAGE_KEY = 'jlpt_game_stars_v2';
 
 const ENTERTAINMENT_GAMES = [
   { id: 'frog', title: 'ẾCH QUA SÔNG', desc: 'Nhảy qua các hàng lá sen đang trôi, né thủy lôi đưa Kanji về đền Hán Việt' },
-  { id: 'space', title: 'PHÒNG THỦ VŨ TRỤ', desc: 'Thiên thạch mang chữ Nhật rơi xuống, gõ nghĩa tiếng Việt để bắn tia năng lượng phá hủy' },
+  { id: 'space', title: 'PHÒNG THỦ VŨ TRỤ', desc: 'Ngắm và bắn trực tiếp thiên thạch mang đúng nghĩa trước khi nó chạm tuyến phòng thủ.' },
   { id: 'surf', title: 'LƯỚT SÓNG', desc: 'Lái ván 3 làn né đá ngầm, ăn từng đồng xu Kana ghép thành từ vựng' },
   { id: 'balloon', title: 'BÓNG BAY', desc: 'Ngắm bắn phi tiêu nổ bóng bay đúng nghĩa và né bóng bom gai đen' },
   { id: 'mole', title: 'ĐẬP CHUỘT KANJI', desc: 'Đập nhanh chuột Kanji bật lên liên tục, né bom đen giữ chuỗi combo' },
@@ -28,10 +28,12 @@ const ENTERTAINMENT_GAMES = [
 const LOGIC_GAMES = [
   { id: 'particle_bridge', title: 'CÂY CẦU TRỢ TỪ', desc: 'Chọn đúng trợ từ は, が, を, に, で nối nhịp cầu gỗ qua suối' },
   { id: 'verb_dojo', title: 'VÕ ĐƯỜNG ĐỘNG TỪ', desc: 'Luyện chia động từ thể ます, て, ない, た, khả năng chuẩn JLPT' },
-  { id: 'grammar_lantern', title: 'ĐÈN LỒNG NGỮ PHÁP', desc: 'Hoàn thiện cấu trúc ngữ pháp để thắp sáng dãy đèn lồng phố Nhật' },
-  { id: 'detective', title: 'THÁM TỬ KANJI', desc: 'Truy tìm đúng chữ Kanji theo âm Hán Việt với tốc độ phản xạ' },
+  { id: 'grammar_lantern', title: 'ĐÈN LỒNG NGỮ PHÁP', desc: 'Vuốt nối đèn lồng thành một đường sáng theo đúng thứ tự câu tiếng Nhật.' },
+  { id: 'detective', title: 'THÁM TỬ KANJI', desc: 'Khám hiện trường, thu dấu Kanji rồi đóng dấu kết luận theo âm Hán Việt.' },
   { id: 'memory', title: 'LẬT THẺ TRÍ NHỚ', desc: 'Lật thẻ ghép cặp Kanji và Hán Việt rèn trí nhớ mặt chữ' },
-  { id: 'scramble', title: 'GHÉP CHỮ KANA', desc: 'Sắp xếp các mảnh Kana thành từ vựng tiếng Nhật có nghĩa' },
+  { id: 'scramble', title: 'GHÉP CHỮ KANA', desc: 'Kéo các miếng Kana vào ô trên bàn ghép để tạo từ theo nghĩa gợi ý.' },
+  { id: 'kana_keyboard', title: 'ĐUA LÀN KANA', desc: 'Lái xe qua các cổng Kana, chọn đúng cách đọc trước khi tới vạch.' },
+  { id: 'sound_sequence', title: 'BẢN NHẠC KANA', desc: 'Nghe bản mẫu và chơi lại chuỗi trên bàn pad. Mỗi pad tạo một nốt riêng.' },
   { id: 'wordmatch', title: 'NỐI TỪ THẦN TỐC', desc: 'Ghép nhanh cặp từ vựng tính giờ kỷ lục', direct: true }
 ];
 
@@ -41,7 +43,12 @@ export default function GamesPage() {
 
   const [view, setView] = useState('lobby'); // 'lobby' | 'map' | 'play' | 'wordmatch'
   const [selectedGame, setSelectedGame] = useState(null);
+  const [wordMatchPlaying, setWordMatchPlaying] = useState(false);
+  const [wordMatchPaused, setWordMatchPaused] = useState(false);
   const [selectedStage, setSelectedStage] = useState(1);
+  const [loadingData, setLoadingData] = useState(true);
+  const [dataError, setDataError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [vocabList, setVocabList] = useState([]);
   const [kanjiList, setKanjiList] = useState([]);
   const [starsMap, setStarsMap] = useState(function () {
@@ -55,24 +62,25 @@ export default function GamesPage() {
 
   useEffect(function () {
     let mounted = true;
-    async function loadData() {
-      try {
-        const [vRes, kRes] = await Promise.all([
-          vocabService.getVocabularies({ level: activeLevel }),
-          kanjiService.getKanji({ level: activeLevel })
-        ]);
-        if (!mounted) return;
-        const vArr = (vRes && vRes.data && Array.isArray(vRes.data.data)) ? vRes.data.data : [];
-        const kArr = (kRes && Array.isArray(kRes.data)) ? kRes.data : (Array.isArray(kRes) ? kRes : []);
-        setVocabList(vArr);
-        setKanjiList(kArr);
-      } catch (err) {
-        console.error('GamesPage loadData error:', err);
-      }
-    }
-    loadData();
-    return function () { mounted = false; };
-  }, [activeLevel]);
+    setLoadingData(true);
+    setDataError(false);
+    setView('lobby');
+    setVocabList([]);
+    setKanjiList([]);
+    Promise.allSettled([
+      vocabService.getVocabularies({ level: activeLevel }),
+      kanjiService.getKanji({ level: activeLevel })
+    ]).then(([vocab, kanji]) => {
+      if (!mounted) return;
+      const words = vocab.value?.data?.data;
+      const characters = kanji.value?.data;
+      setVocabList(Array.isArray(words) ? words : []);
+      setKanjiList(Array.isArray(characters) ? characters : []);
+      setDataError(vocab.status === 'rejected' || kanji.status === 'rejected');
+      setLoadingData(false);
+    });
+    return () => { mounted = false; };
+  }, [activeLevel, loadAttempt]);
 
   function getGameProgress(gameId) {
     const key = activeLevel + '_' + gameId;
@@ -110,6 +118,8 @@ export default function GamesPage() {
     sounds.playFlip();
     setSelectedGame(g);
     if (g.direct) {
+      setWordMatchPlaying(false);
+      setWordMatchPaused(false);
       setView('wordmatch');
     } else {
       setView('map');
@@ -123,32 +133,20 @@ export default function GamesPage() {
 
   function renderGameCard(g) {
     const earned = g.direct ? null : getGameTotalStars(g.id);
+    const Icon = g.id === 'kana_keyboard' ? Route : g.id === 'sound_sequence' ? AudioLines : null;
     return (
-      <button
-        key={g.id}
-        type="button"
-        onClick={function () { handleOpenGame(g); }}
-        className="ui-card-interactive p-4 text-center flex flex-col items-center gap-3 cursor-pointer group"
-      >
-        <div className="w-full max-w-[180px] aspect-[18/11] overflow-hidden transition-transform duration-200 group-hover:scale-105">
-          <GameArt id={g.id} />
+      <button key={g.id} type="button" disabled={loadingData} className="arcade-card"
+        onClick={() => handleOpenGame(g)}>
+        <div className="arcade-card-art" data-game={g.id} aria-hidden="true">
+          {Icon ? <Icon size={50} strokeWidth={1.35} /> : <GameArt id={g.id} />}
         </div>
-
-        <div className="space-y-1 w-full">
-          <div className="flex items-center justify-center gap-1.5">
-            <h3 className="text-sm font-black text-slate-900 uppercase tracking-tight mb-0">
-              {g.title}
-            </h3>
-            {earned !== null && earned > 0 && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-50 border border-amber-200 text-amber-700 text-[10px] font-black">
-                <Star size={10} className="text-amber-400 fill-amber-400" />
-                {earned}
-              </span>
-            )}
-          </div>
-          <p className="text-[11px] sm:text-xs text-slate-500 leading-snug line-clamp-2 mb-0">
-            {g.desc}
-          </p>
+        <div className="arcade-card-copy">
+          <h3>{g.title}</h3>
+          <p>{g.desc}</p>
+          <span className="arcade-card-footer">
+            <span>{earned === null ? 'Chơi nhanh' : <><Star size={14} /> {earned} sao</>}</span>
+            <ArrowUpRight size={17} aria-hidden="true" />
+          </span>
         </div>
       </button>
     );
@@ -156,7 +154,6 @@ export default function GamesPage() {
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto pb-20 page-reveal">
-      {/* Header gọn gàng, sạch sẽ */}
       {view === 'lobby' && (
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <div>
@@ -172,6 +169,14 @@ export default function GamesPage() {
             <Trophy size={16} className="text-amber-500" />
             <span className="text-xs font-extrabold text-slate-900">{grandTotalStars} sao</span>
           </div>
+        </div>
+      )}
+
+      {view === 'lobby' && loadingData && <p role="status">Đang tải nội dung {activeLevel}…</p>}
+      {view === 'lobby' && dataError && (
+        <div role="status" className="study-notice">
+          Một phần học liệu chưa tải được. Một số trò sẽ dùng bộ từ mẫu.
+          <button type="button" className="study-action" onClick={() => setLoadAttempt(i => i + 1)}>Tải lại</button>
         </div>
       )}
 
@@ -246,14 +251,16 @@ export default function GamesPage() {
         <FullscreenGameShell
           game={selectedGame}
           level={activeLevel}
-          isPlaying={false}
+          isPlaying={wordMatchPlaying}
+          paused={wordMatchPaused}
+          onTogglePause={setWordMatchPaused}
           onExit={function () {
             sounds.playFlip();
             setView('lobby');
           }}
           guideText="Ghép nhanh các cặp từ vựng tiếng Nhật và nghĩa tiếng Việt tương ứng để lập kỷ lục thời gian."
         >
-          <WordMatchPage />
+          <WordMatchPage paused={wordMatchPaused} onPlayingChange={setWordMatchPlaying} />
         </FullscreenGameShell>
       )}
     </div>

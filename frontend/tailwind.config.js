@@ -1,3 +1,18 @@
+const accent = '#EE3964';
+const accentPalette = {
+  50: '#fff5f7',
+  100: '#fce7ec',
+  200: '#f9ced9',
+  300: '#f5a0b5',
+  400: '#f17190',
+  500: accent,
+  600: '#ce2a50',
+  700: '#a92141',
+  800: '#871b34',
+  900: '#681428',
+  950: '#400b18',
+};
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: [
@@ -7,22 +22,13 @@ export default {
   theme: {
     extend: {
       colors: {
-        lotus: {
-          50: '#fdf2f8',
-          100: '#fce7f3',
-          200: '#fbcfe8',
-          300: '#f472b6',
-          400: '#f43f5e',
-          500: '#ec4899', // Hồng cánh sen tươi chuẩn
-          600: '#db2777', // Hồng sen đậm nét chủ đạo
-          700: '#be185d', // Hồng sen sâu quý phái
-          800: '#9d174d',
-          900: '#831843',
-        },
+        pink: accentPalette,
+        rose: accentPalette,
+        lotus: accentPalette,
         primary: {
-          DEFAULT: '#db2777',
-          light: '#f472b6',
-          dark: '#be185d',
+          DEFAULT: accentPalette[500],
+          light: accentPalette[300],
+          dark: accentPalette[700],
         },
         surface: '#ffffff',
         appbg: '#fdf9fc',
@@ -35,11 +41,11 @@ export default {
         jp: ['"Zen Maru Gothic"', '"Noto Sans JP"', 'sans-serif'],
       },
       boxShadow: {
-        'lotus': '0 10px 28px -6px rgba(219, 39, 119, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.04)',
-        'lotus-lg': '0 18px 42px -8px rgba(219, 39, 119, 0.22), 0 8px 18px -6px rgba(15, 23, 42, 0.06)',
-        'lotus-sm': '0 4px 14px -2px rgba(219, 39, 119, 0.10)',
-        'card': '0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(219, 39, 119, 0.06)',
-        'card-hover': '0 12px 28px -8px rgba(219, 39, 119, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.05)',
+        'lotus': '0 10px 28px -6px rgba(238, 57, 100, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.04)',
+        'lotus-lg': '0 18px 42px -8px rgba(238, 57, 100, 0.22), 0 8px 18px -6px rgba(15, 23, 42, 0.06)',
+        'lotus-sm': '0 4px 14px -2px rgba(238, 57, 100, 0.10)',
+        'card': '0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -6px rgba(238, 57, 100, 0.06)',
+        'card-hover': '0 12px 28px -8px rgba(238, 57, 100, 0.16), 0 4px 12px -4px rgba(15, 23, 42, 0.05)',
       },
       animation: {
         'float': 'float 3s ease-in-out infinite',

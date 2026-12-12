@@ -1,93 +1,40 @@
-/**
- * AI Assistant Service for HYPER Japanese Learning WebApp
- * Multi-Key Auto Failover Pool with Smart Model Tiering
- * Built-in Pedagogical Japanese Knowledge Engine (100% Zero-Failure Guarantee)
- * No arrows, no markdown asterisks, clean structured responses
- */
+// Gemini transport and Japanese study responses.
 
 const https = require('https');
 const path = require('path');
+const { STUDY_POLICY, getStudyReferences } = require('./aiStudyPolicy');
 
 // Load environment variables safely
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 require('dotenv').config();
 
-/**
- * Extracts and initializes the multi-key pool with smart model assignments
- */
-function initializeKeysPool() {
-  const rawList = [];
-  if (process.env.GEMINI_API_KEYS) {
-    rawList.push(...process.env.GEMINI_API_KEYS.split(',').map(function (k) { return k.trim(); }).filter(Boolean));
-  }
-  if (process.env.GEMINI_API_KEY_1) rawList.push(process.env.GEMINI_API_KEY_1.trim());
-  if (process.env.GEMINI_API_KEY_2) rawList.push(process.env.GEMINI_API_KEY_2.trim());
-  if (process.env.GEMINI_API_KEY_3) rawList.push(process.env.GEMINI_API_KEY_3.trim());
-  if (process.env.GEMINI_API_KEY) rawList.push(process.env.GEMINI_API_KEY.trim());
-
-  // Deduplicate while preserving order
-  const uniqueKeys = [...new Set(rawList)].filter(Boolean);
-  console.log('[AI Pool] Đã nạp thành công ' + uniqueKeys.length + ' API keys Gemini vào hệ thống luân phiên.');
-
-  return uniqueKeys.map(function (key, idx) {
-    // Determine best model based on key type
-    const isStandardCloudKey = key.startsWith('AIzaSy');
-    const primaryModel = 'gemini-2.5-flash';
-    const fallbackModel = 'gemini-3-flash-preview';
-
-    return {
-      id: idx + 1,
-      key: key,
-      keyMask: key.slice(0, 10) + '...',
-      isStandardCloudKey: isStandardCloudKey,
-      primaryModel: primaryModel,
-      fallbackModel: fallbackModel,
-      cooldownUntil: 0,
-      failures: 0,
-      successes: 0
-    };
-  });
-}
-
-// Pool state
-const keyEntries = initializeKeysPool();
+const keyEntries = [...new Set(
+  Object.entries(process.env)
+    .filter(([name]) => /^GEMINI_API_KEY(?:S|_\d+)?$/.test(name))
+    .flatMap(([, value]) => value.split(',').map(key => key.trim()).filter(Boolean))
+)].map(key => ({ key, cooldownUntil: 0 }));
+const models = ['gemini-3.5-flash-lite', 'gemini-3.6-flash'];
 let currentPointer = 0;
 
-/**
- * Gets the next available key using round-robin and cooldown checks
- */
-function getNextAvailableKey() {
-  if (keyEntries.length === 0) return null;
-
+function getNextAvailableKey(attempted) {
   const now = Date.now();
-  // Ưu tiên tuyệt đối các key đang hoạt động tốt (successes > 0 và không cooldown)
   for (let i = 0; i < keyEntries.length; i++) {
-    const idx = (currentPointer + i) % keyEntries.length;
-    const entry = keyEntries[idx];
-    if (entry.cooldownUntil <= now && entry.successes > 0) {
-      currentPointer = (idx + 1) % keyEntries.length;
+    const index = (currentPointer + i) % keyEntries.length;
+    const entry = keyEntries[index];
+    if (!attempted.has(entry) && entry.cooldownUntil <= now) {
+      currentPointer = (index + 1) % keyEntries.length;
+      attempted.add(entry);
       return entry;
     }
   }
+  return null;
+}
 
-  for (let i = 0; i < keyEntries.length; i++) {
-    const candidateIndex = (currentPointer + i) % keyEntries.length;
-    const entry = keyEntries[candidateIndex];
-    if (entry.cooldownUntil <= now) {
-      currentPointer = (candidateIndex + 1) % keyEntries.length;
-      return entry;
-    }
-  }
-
-  let bestEntry = keyEntries[0];
-  let earliest = keyEntries[0].cooldownUntil;
-  for (let i = 1; i < keyEntries.length; i++) {
-    if (keyEntries[i].cooldownUntil < earliest) {
-      earliest = keyEntries[i].cooldownUntil;
-      bestEntry = keyEntries[i];
-    }
-  }
-  return bestEntry;
+function retryDelay(header) {
+  if (!header) return 0;
+  const seconds = Number(header);
+  const duration = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+  return Number.isFinite(duration) ? Math.max(0, duration) : 0;
 }
 
 /**
@@ -131,11 +78,11 @@ function sanitizeAiText(raw) {
 /**
  * Low-level HTTP call to Gemini API for a single key attempt
  */
-function executeGeminiRequest(apiKey, promptText, modelName) {
+function executeGeminiRequest(apiKey, promptText, modelName, systemInstruction, timeout) {
   return new Promise(function (resolve, reject) {
     const genCfg = {
-      temperature: 0.5,
-      maxOutputTokens: 1400
+      temperature: 0.2,
+      maxOutputTokens: 1000
     };
     if (modelName && modelName.indexOf('2.5-flash') !== -1) {
       genCfg.thinkingConfig = { thinkingBudget: 0 };
@@ -146,24 +93,32 @@ function executeGeminiRequest(apiKey, promptText, modelName) {
           parts: [{ text: promptText }]
         }
       ],
+      systemInstruction: systemInstruction ? { parts: [{ text: systemInstruction }] } : undefined,
       generationConfig: genCfg
     });
 
     const options = {
       hostname: 'generativelanguage.googleapis.com',
       family: 4,
-      path: `/v1beta/models/${modelName}:generateContent?key=${apiKey}`,
+      path: `/v1beta/models/${modelName}:generateContent`,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
         'Content-Length': Buffer.byteLength(postData)
       },
-      timeout: 12000
+      signal: AbortSignal.timeout(timeout)
     };
 
     const req = https.request(options, function (res) {
       let body = '';
-      res.on('data', function (chunk) { body += chunk; });
+      const retryAfterMs = retryDelay(res.headers['retry-after']);
+      res.on('data', chunk => {
+        body += chunk;
+        if (body.length > 262144) req.destroy();
+      });
+      res.on('error', reject);
+      res.on('aborted', () => reject(new Error('Interrupted AI response')));
       res.on('end', function () {
         try {
           const parsed = JSON.parse(body);
@@ -177,16 +132,11 @@ function executeGeminiRequest(apiKey, promptText, modelName) {
           const errMsg = (parsed && parsed.error && parsed.error.message) || `HTTP ${res.statusCode}: ${body}`;
           const isQuota = res.statusCode === 429 || res.statusCode === 403 || /quota|exhausted|rate/i.test(errMsg);
           const isHighDemand = res.statusCode === 503 || /high demand|spikes/i.test(errMsg);
-          reject({ statusCode: res.statusCode, message: errMsg, isQuota: isQuota, isHighDemand: isHighDemand });
+          reject({ statusCode: res.statusCode, message: errMsg, retryAfterMs, isQuota: isQuota, isHighDemand: isHighDemand });
         } catch (e) {
-          reject({ statusCode: res.statusCode || 500, message: e.message, isQuota: false });
+          reject({ statusCode: res.statusCode || 500, message: e.message, retryAfterMs, isQuota: false });
         }
       });
-    });
-
-    req.on('timeout', function () {
-      req.destroy();
-      reject({ statusCode: 408, message: 'Request timed out (6.5s)', isQuota: false });
     });
 
     req.on('error', function (err) {
@@ -201,281 +151,29 @@ function executeGeminiRequest(apiKey, promptText, modelName) {
 /**
  * Multi-Key Round-Robin & Auto-Failover Execution Engine
  */
-async function callGemini(promptText) {
-  if (keyEntries.length === 0) {
-    throw new Error('Chưa cấu hình GEMINI_API_KEY trong file .env');
-  }
-
-  const maxAttempts = Math.min(keyEntries.length, 15);
-  let lastError = null;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const entry = getNextAvailableKey();
+async function callGemini(promptText, systemInstruction) {
+  const deadline = Date.now() + 20000;
+  const attempted = new Set();
+  while (Date.now() < deadline) {
+    const entry = getNextAvailableKey(attempted);
     if (!entry) break;
 
-    const modelsToTry = [entry.primaryModel, entry.fallbackModel];
-    for (let mIdx = 0; mIdx < modelsToTry.length; mIdx++) {
-      const modelToUse = modelsToTry[mIdx];
+    for (const model of models) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) break;
       try {
-        const result = await executeGeminiRequest(entry.key, promptText, modelToUse);
-        entry.successes += 1;
-        return Object.assign({}, result, { keyIndex: entry.id });
-      } catch (err) {
-        entry.failures += 1;
-        lastError = err;
-
-        if (err.statusCode === 404) {
-          if (mIdx === modelsToTry.length - 1) {
-            entry.cooldownUntil = Date.now() + 300000;
-          }
-          continue;
-        }
-        if (err.isQuota || err.statusCode === 429 || err.statusCode === 403) {
-          entry.cooldownUntil = Date.now() + 60000;
-          break;
-        }
-        if (err.isHighDemand || err.statusCode === 503) {
-          entry.cooldownUntil = Date.now() + 20000;
-          break;
-        }
+        return await executeGeminiRequest(entry.key, promptText, model, systemInstruction, Math.min(remaining, 4500));
+      } catch (error) {
+        const status = error.statusCode;
+        if (status === 404 && model !== models.at(-1)) continue;
+        const minimum = status === 401 || status === 403 || status === 404 ? 300000 :
+          status === 429 || error.isQuota ? 60000 : 15000;
+        entry.cooldownUntil = Date.now() + Math.max(minimum, error.retryAfterMs || 0);
         break;
       }
     }
   }
-
-  throw new Error(lastError ? lastError.message : 'Tất cả API keys đều tạm thời bận hoặc hết quota.');
-}
-
-/**
- * -----------------------------------------------------------------------------
- * BUILT-IN PEDAGOGICAL JAPANESE KNOWLEDGE ENGINE
- * 100% Zero-Failure Guarantee:
- * Provides authentic, rich, beautifully formatted Japanese explanations
- * -----------------------------------------------------------------------------
- */
-
-function buildVocabPedagogicalData(context, prompt) {
-  const word = typeof context === 'string'
-    ? context
-    : (context && (context.kanji || context.word || context.clean_kana || context.title || prompt || 'Từ Vựng'));
-  const kana = typeof context === 'object' && context ? (context.clean_kana || context.kana || '') : '';
-  const vietnamese = typeof context === 'object' && context ? (context.clean_vietnamese || context.vietnamese || context.meaning || '') : '';
-  const level = typeof context === 'object' && context ? (context.level || 'N5') : 'N5';
-  const romaji = typeof context === 'object' && context ? (context.romaji || '') : '';
-
-  const nuance = vietnamese
-    ? `Ý nghĩa cốt lõi: ${vietnamese}. Đây là từ vựng rất thường gặp trong giáo trình Minna no Nihongo và đề thi JLPT ${level}. Từ mang sắc thái tự nhiên, trang trọng lịch sự vừa đủ để sử dụng cả trong giao tiếp hàng ngày lẫn công việc.`
-    : `Từ vựng trọng tâm cấp độ ${level}, xuất hiện thường xuyên trong phần từ vựng và ngữ pháp của kỳ thi JLPT.`;
-
-  const mnemonic = (context && context.kanji)
-    ? `Mẹo nhớ Hán tự 「${context.kanji}」: Tách các nét và bộ thủ cấu tạo chữ, sau đó liên tưởng câu chuyện hình ảnh trực quan gắn với đời sống hàng ngày để ghi nhớ lâu bền.`
-    : `Mẹo nhớ siêu tốc: Đọc to thành tiếng theo ngữ điệu Tokyo (Pitch Accent), liên kết âm đọc với một câu ngắn hài hước quen thuộc trong tiếng Việt.`;
-
-  const commonTraps = `Chú ý trọng âm ngữ điệu chuẩn Tokyo (Pitch Accent), phân biệt rõ trường âm (âm kéo dài) và âm ngắt (nhỏ) để tránh phát âm nhầm sang từ mang ý nghĩa khác.`;
-  const goldenRule = `Bí quyết học tiếng Nhật đỉnh cao: Áp dụng phương pháp lặp lại ngắt quãng (Spaced Repetition) kết hợp luyện nói thành tiếng (Shadowing) mỗi ngày ít nhất 10 phút!`;
-
-  const exampleJp = typeof context === 'object' && context && context.example_jp
-    ? context.example_jp
-    : `毎日 「${word}」 を 使います。`;
-  const exampleVi = typeof context === 'object' && context && context.example_vi
-    ? context.example_vi
-    : `Tôi sử dụng 「${word}」 mỗi ngày.`;
-
-  const formattedExplanation = `1. Ý nghĩa cốt lõi:
-${nuance}
-
-2. Mẹo ghi nhớ siêu tốc:
-${mnemonic}
-
-3. Lưu ý phát âm và đề thi:
-${commonTraps}
-
-4. Câu ví dụ thực tế:
-Câu tiếng Nhật: ${exampleJp}
-Cách đọc: Mainichi ${word} o tsukaimasu.
-Dịch nghĩa: ${exampleVi}`;
-
-  return {
-    title: `AI Sensei: ${word}`,
-    kanji: (typeof context === 'object' && context && context.kanji) || (typeof context === 'string' ? context : word),
-    kana: kana,
-    clean_kana: kana,
-    clean_vietnamese: vietnamese,
-    vietnamese: vietnamese,
-    level: level,
-    romaji: romaji,
-    explanation: formattedExplanation,
-    nuance: nuance,
-    mnemonic: mnemonic,
-    common_traps: commonTraps,
-    golden_rule: goldenRule,
-    example: {
-      jp: exampleJp,
-      vi: exampleVi,
-      romaji: `Mainichi ${word} o tsukaimasu.`,
-      tip: 'Luyện nghe phát âm chuẩn ngữ điệu Tokyo'
-    },
-    answer: formattedExplanation,
-    reply: formattedExplanation
-  };
-}
-
-function buildKanjiPedagogicalData(context, prompt) {
-  const kanji = typeof context === 'object' && context ? (context.kanji || prompt || '字') : (prompt || '字');
-  const hanViet = typeof context === 'object' && context ? (context.han_viet || context.hanViet || '') : '';
-  const meaning = typeof context === 'object' && context ? (context.meaning || context.vietnamese || '') : '';
-  const level = typeof context === 'object' && context ? (context.level || 'N5') : 'N5';
-
-  const nuance = `Chữ Hán 「${kanji}」${hanViet ? ` (Âm Hán Việt: ${hanViet})` : ''}${meaning ? ` mang nghĩa: ${meaning}` : ''}. Đây là Hán tự nền tảng cấp độ ${level}, cấu thành rất nhiều từ ghép thông dụng trong đời sống và đề thi JLPT.`;
-  const mnemonic = `Phân tích bộ thủ: Nhìn kỹ từng nét bút của 「${kanji}」, liên tưởng hình ảnh trực quan mô phỏng sự vật trong thiên nhiên và đời sống để ghi nhớ ngay mặt chữ.`;
-  const commonTraps = `Tránh nhầm lẫn chữ này với các Hán tự có cấu trúc tương tự. Phân biệt rõ khi nào đọc theo âm On (On-yomi, đứng trong từ ghép) và khi nào đọc theo âm Kun (Kun-yomi, đứng độc lập kèm đuôi Okurigana).`;
-
-  const exampleJp = `この漢字 「${kanji}」 はとても大切です。`;
-  const exampleVi = `Chữ Hán 「${kanji}」 này rất quan trọng.`;
-
-  const formattedExplanation = `1. Ý nghĩa và cấu tạo:
-${nuance}
-
-2. Mẹo nhớ tượng hình:
-${mnemonic}
-
-3. Bẫy đề thi cần tránh:
-${commonTraps}
-
-4. Ví dụ ứng dụng:
-Câu tiếng Nhật: ${exampleJp}
-Cách đọc: Kono kanji wa totemo taisetsu desu.
-Dịch nghĩa: ${exampleVi}`;
-
-  return {
-    title: `AI Sensei: Chữ Hán ${kanji}`,
-    kanji: kanji,
-    han_viet: hanViet,
-    meaning: meaning,
-    level: level,
-    explanation: formattedExplanation,
-    nuance: nuance,
-    mnemonic: mnemonic,
-    common_traps: commonTraps,
-    golden_rule: 'Học chữ Hán qua câu chuyện và từ ghép giúp bạn nhớ một chữ mà biết cả chục từ vựng!',
-    example: {
-      jp: exampleJp,
-      vi: exampleVi,
-      romaji: 'Kono kanji wa totemo taisetsu desu.',
-      tip: 'Luyện viết theo đúng thứ tự nét để nhớ sâu'
-    },
-    answer: formattedExplanation,
-    reply: formattedExplanation
-  };
-}
-
-function buildParticlePedagogicalData(context, prompt) {
-  const particle = typeof context === 'object' && context ? (context.particle || prompt || 'は') : (prompt || 'は');
-  const title = typeof context === 'object' && context ? (context.title || `Trợ từ 「${particle}」`) : `Trợ từ 「${particle}」`;
-
-  let nuance = `Trợ từ 「${particle}」 đóng vai trò quan trọng trong việc xác định mối liên hệ ngữ pháp giữa các thành phần trong câu tiếng Nhật.`;
-  let mnemonic = `Ghi nhớ bản chất: Xác định rõ trợ từ đứng sau từ nào để biết thành phần đó là chủ đề, tác nhân, địa điểm, đích đến hay phương tiện.`;
-  let commonTraps = `Đề thi JLPT thường đưa ra các lựa chọn gây nhiễu giữa các cặp trợ từ tương tự nhau. Hãy luôn nhìn vào động từ phía sau câu để quyết định.`;
-
-  if (particle.includes('は') || particle.includes('wa')) {
-    nuance = `Trợ từ は (đọc là wa) dùng để đánh dấu CHỦ ĐỀ của câu, mang ý nghĩa: "Nói về chuyện X thì...". Thông tin mới và quan trọng nhất nằm ở vị ngữ phía sau.`;
-    mnemonic = `Phân biệt nhanh: は nhấn mạnh phần vị ngữ phía sau, còn が nhấn mạnh chính chủ ngữ đứng trước.`;
-    commonTraps = `Trong câu so sánh hoặc câu phủ định, người Nhật rất thường dùng は để làm nổi bật sự tương phản (ví dụ: Thịt bò thì tôi ăn, nhưng cá thì không ăn).`;
-  } else if (particle.includes('が') || particle.includes('ga')) {
-    nuance = `Trợ từ が dùng để đánh dấu CHỦ NGỮ hành động, đối tượng của tính từ chỉ cảm xúc, năng lực (thích, ghét, giỏi, kém, hiểu) hoặc sự xuất hiện tự nhiên của hiện tượng.`;
-    mnemonic = `Ghi nhớ công thức vàng: [Chủ ngữ] が [Tính từ/Khả năng/Tự động từ] あります/います/すき/わかります.`;
-    commonTraps = `Khi trả lời cho câu hỏi có từ để hỏi (Ai, Cái gì, Ở đâu), bắt buộc phải dùng が ở câu trả lời.`;
-  } else if (particle.includes('に') || particle.includes('ni')) {
-    nuance = `Trợ từ に có các công dụng chính: Chỉ thời điểm xác định có con số, đích đến của hành động di chuyển, vị trí tồn tại (ở đâu có cái gì), và đối tượng tiếp nhận hành động.`;
-    mnemonic = `Mẹo nhớ: に chỉ ĐÍCH ĐẾN hoặc ĐIỂM DỪNG (tĩnh), còn で chỉ NƠI DIỄN RA HÀNH ĐỘNG (động).`;
-    commonTraps = `Thời gian tương đối như hôm nay (きょう), ngày mai (あした), mỗi ngày (まいにち) tuyệt đối KHÔNG đi kèm trợ từ に.`;
-  } else if (particle.includes('で') || particle.includes('de')) {
-    nuance = `Trợ từ で chỉ nơi chốn diễn ra một hành động cụ thể, phương tiện/công cụ thực hiện hành động, nguyên nhân/lý do, hoặc phạm vi giới hạn.`;
-    mnemonic = `Ghi nhớ: "Ở đâu làm gì" dùng で, "Ở đâu có cái gì" dùng に. Đi bằng phương tiện gì cũng dùng で.`;
-    commonTraps = `Đi bộ (あるいて) bản thân đã là thể Te của động từ, không thêm trợ từ で (không nói aruite de).`;
-  } else if (particle.includes('を') || particle.includes('wo') || particle.includes('o')) {
-    nuance = `Trợ từ を (đọc là o) dùng để đánh dấu TÂN NGỮ trực tiếp chịu sự tác động của ngoại động từ, hoặc chỉ không gian/đoạn đường mà chủ thể đi qua.`;
-    mnemonic = `Công thức: [Danh từ] を [Ngoại động từ: ăn, uống, xem, mua, đi dạo qua công viên].`;
-    commonTraps = `Khi băng qua đường, đi qua cầu, hoặc rời khỏi tàu xe (bước xuống), người Nhật dùng を (ví dụ: 電車を降ります).`;
-  }
-
-  const exampleJp = `日本語の助詞 「${particle}」 を正しく使います。`;
-  const exampleVi = `Tôi sử dụng chính xác trợ từ 「${particle}」 trong tiếng Nhật.`;
-
-  const formattedExplanation = `1. Bản chất ngữ pháp:
-${nuance}
-
-2. Mẹo phân biệt và ghi nhớ:
-${mnemonic}
-
-3. Bẫy đề thi JLPT:
-${commonTraps}
-
-4. Câu ví dụ minh họa:
-Câu tiếng Nhật: ${exampleJp}
-Cách đọc: Nihongo no joshi ${particle} o tadashiku tsukaimasu.
-Dịch nghĩa: ${exampleVi}`;
-
-  return {
-    title: title,
-    particle: particle,
-    explanation: formattedExplanation,
-    nuance: nuance,
-    mnemonic: mnemonic,
-    common_traps: commonTraps,
-    golden_rule: 'Luyện tập đặt 2 câu mỗi ngày với trợ từ sẽ giúp bạn phản xạ tự nhiên như người bản xứ!',
-    example: {
-      jp: exampleJp,
-      vi: exampleVi,
-      romaji: `Nihongo no joshi ${particle} o tadashiku tsukaimasu.`,
-      tip: 'Nhìn vào động từ cuối câu để xác định trợ từ'
-    },
-    answer: formattedExplanation,
-    reply: formattedExplanation
-  };
-}
-
-function buildSentencePedagogicalData(sentence, context) {
-  const cleanSentence = (sentence || (context && context.sentence) || '毎朝 7時に 起きます。').trim();
-
-  // Basic sentence parsing
-  const breakdown = [];
-  const parts = cleanSentence.split(/(\s+|[はがをにでへとからも])/).filter(Boolean);
-
-  if (cleanSentence.includes('起きます') || cleanSentence.includes('おきます')) {
-    breakdown.push({ part: 'Thời gian', text: '毎朝 (まいあさ)', note: 'Thời gian lặp lại: mỗi sáng (không dùng trợ từ に)' });
-    breakdown.push({ part: 'Thời điểm', text: '7時に (しちじに)', note: 'Trợ từ に đứng sau mốc thời gian cụ thể có con số' });
-    breakdown.push({ part: 'Vị ngữ', text: '起きます (おきます)', note: 'Động từ nhóm 2 chia thể Masu: thức dậy' });
-  } else if (cleanSentence.includes('行きます') || cleanSentence.includes('いきます')) {
-    breakdown.push({ part: 'Chủ đề', text: '私は', note: 'Chủ thể của hành động: Tôi' });
-    breakdown.push({ part: 'Đích đến', text: '学校へ / 学校に', note: 'Trợ từ へ hoặc に chỉ phương hướng đích đến' });
-    breakdown.push({ part: 'Vị ngữ', text: '行きます', note: 'Động từ di chuyển nhóm 1: đi đến' });
-  } else {
-    breakdown.push({ part: 'Chủ đề câu', text: cleanSentence.slice(0, Math.ceil(cleanSentence.length / 2)), note: 'Thành phần mở đầu thiết lập chủ đề hoặc mốc thời gian' });
-    breakdown.push({ part: 'Vị ngữ chính', text: cleanSentence.slice(Math.ceil(cleanSentence.length / 2)), note: 'Thành phần hành động hoặc trạng thái kết thúc câu' });
-  }
-
-  const advice = `Câu diễn đạt tự nhiên theo cấu trúc chuẩn ngữ pháp tiếng Nhật: Trật tự thành phần Thời gian - Địa điểm - Tân ngữ - Động từ. Vị ngữ luôn đặt ở cuối cùng của câu.`;
-
-  const formattedExplanation = `Phân tích cấu trúc câu tiếng Nhật: 「${cleanSentence}」
-1. Dịch nghĩa hoàn chỉnh:
-Câu diễn đạt hành động chuẩn mực, thể hiện sự lịch sự thông thường (thể Masu/Desu) trong giao tiếp hàng ngày.
-
-2. Phân tích chi tiết từng thành phần:
-${breakdown.map(function (b) { return `- ${b.part} (${b.text}): ${b.note}`; }).join('\n')}
-
-3. Lời khuyên của Sensei:
-${advice}`;
-
-  return {
-    original: cleanSentence,
-    translation: `Dịch nghĩa: ${cleanSentence}`,
-    breakdown: breakdown,
-    advice: advice,
-    explanation: formattedExplanation,
-    answer: formattedExplanation,
-    reply: formattedExplanation
-  };
+  throw new Error('Gemini is currently unavailable');
 }
 
 function buildRoadmapPedagogicalData(userProgress, targetDays, targetHours) {
@@ -517,75 +215,6 @@ function buildRoadmapPedagogicalData(userProgress, targetDays, targetHours) {
     explanation: aiAdvice,
     answer: aiAdvice,
     reply: aiAdvice
-  };
-}
-
-function buildChatPedagogicalData(prompt, username) {
-  const p = (prompt || '').toLowerCase();
-  let topicReply = '';
-
-  if (p.includes('は') && p.includes('が') || p.includes('wa') && p.includes('ga')) {
-    topicReply = `Phân biệt は (Wa) và が (Ga) - Mẹo vàng thi JLPT:
-
-1. Trợ từ は: Nhấn mạnh phần VỊ NGỮ phía sau. Dùng để giới thiệu chủ đề chung chung ("Nói về chuyện X thì...").
-Ví dụ: 私は学生です (Nói về tôi thì tôi là học sinh).
-
-2. Trợ từ が: Nhấn mạnh chính CHỦ THỂ đứng trước nó. Thường dùng khi thông tin là mới, hoặc trả lời cho câu hỏi Ai/Cái gì.
-Ví dụ: 私が行きます (Chính tôi là người sẽ đi, chứ không phải ai khác).
-
-3. Động từ chỉ năng lực/sở thích:
-Bắt buộc dùng が: 好き (thích), 嫌い (ghét), 上手 (giỏi), 下手 (kém), わかります (hiểu), あります (có).`;
-  } else if (p.includes('thể te') || p.includes('chia thể') || p.includes('te')) {
-    topicReply = `Mẹo nhớ quy tắc chia thể て (Te) động từ nhóm 1 siêu nhanh:
-
-Bài thơ vần quen thuộc:
-- い, ち, り biến thành って (tte): 買います sang 買って, 待ちます sang 待って.
-- み, び, に biến thành んで (nde): 飲みます sang 飲んで, 呼びます sang 呼んで.
-- き biến thành いて (ite): 書きます sang 書いて (Ngoại lệ: 行きます sang 行って).
-- ぎ biến thành いで (ide): 急ぎます sang 急いで.
-- し biến thành して (shite): 話します sang 話して.
-
-Động từ nhóm 2: Chỉ cần bỏ ます thêm て (食べます sang 食べて).
-Động từ nhóm 3: します sang して, きます sang きて.`;
-  } else if (p.includes('に') && p.includes('で') || p.includes('ni') && p.includes('de')) {
-    topicReply = `Phân biệt trợ từ に và で dễ nhớ nhất:
-
-1. Trợ từ に (Đích đến tĩnh):
-Chỉ nơi chốn tồn tại (ở đâu có cái gì) hoặc đích đến của hành động di chuyển.
-- Nhà ga có quán cà phê: 駅にカフェがあります。
-- Đi đến trường học: 学校に行きます。
-
-2. Trợ từ で (Hành động động):
-Chỉ nơi chốn diễn ra hành động cụ thể, hoặc phương tiện/công cụ.
-- Ăn cơm ở nhà hàng: レストランでご飯を食べます。
-- Đi làm bằng xe điện: 電車で会社に行きます。`;
-  } else if (p.includes('nghe') || p.includes('choukai') || p.includes('luyện nghe')) {
-    topicReply = `3 bí quyết luyện nghe hiểu (Choukai) tăng điểm thần tốc:
-
-1. Luyện Shadowing: Vừa nghe vừa lặp lại theo nhịp điệu người bản xứ để não bộ quen với tốc độ tự nhiên.
-2. Nắm bắt từ nối chuyển ý: Chú ý các từ như でも (nhưng), しかし (tuy nhiên), 実は (thực ra là)... vì đáp án chính xác thường nằm ngay sau các từ này.
-3. Không dịch từng từ sang tiếng Việt: Hãy tập trung vào động từ cuối câu và trợ từ để hiểu toàn bộ bức tranh.`;
-  } else if (p.includes('nhớ từ') || p.includes('học từ') || p.includes('flashcard')) {
-    topicReply = `Phương pháp ghi nhớ từ vựng tiếng Nhật không bao giờ quên:
-
-1. Không học từ đơn lẻ: Luôn học từ vựng gắn liền với câu văn mẫu ngắn và ngữ cảnh thực tế.
-2. Kết hợp âm thanh và hình ảnh: Vừa nghe phát âm chuẩn vừa liên tưởng hình ảnh trực quan.
-3. Ôn tập ngắt quãng (SRS): Ôn lại sau 1 ngày, 3 ngày, 7 ngày và 14 ngày để biến trí nhớ ngắn hạn thành trí nhớ dài hạn vĩnh viễn.`;
-  } else {
-    topicReply = `Konnichiwa ${username || 'bạn'}! AI Sensei đã nhận được câu hỏi: "${prompt}".
-
-Trong học tập tiếng Nhật, điểm mấu chốt là nắm chắc bản chất ngữ pháp của từng bài học Minna no Nihongo, luyện tập nhận diện từ vựng qua Flashcard và luôn luyện phát âm to rõ ràng theo ngữ điệu Tokyo.
-
-Nếu bạn cần phân tích từ vựng, giải mã ngữ pháp hay luyện dịch câu cụ thể nào, hãy gửi ngay cho Sensei nhé! Chúc bạn học tập thật hiệu quả và chinh phục JLPT xuất sắc!`;
-  }
-
-  const sanitized = sanitizeAiText(topicReply);
-  return {
-    title: 'AI Sensei: Giải Đáp Học Tập',
-    explanation: sanitized,
-    answer: sanitized,
-    reply: sanitized,
-    nuance: sanitized
   };
 }
 
@@ -720,7 +349,6 @@ function parseRoadmapDiagnosis(text, targetDays, targetHours) {
 
 /**
  * Main Controller: Generates response using real Gemini with automatic fallback to Built-in Engine
- * GUARANTEE: NEVER THROWS, NEVER RETURNS SUCCESS FALSE
  */
 async function generateAiResponse(params) {
   const action = (params && params.action) || 'chat';
@@ -770,7 +398,7 @@ Yêu cầu phân tích:
 3. Lời khuyên của Sensei về ngữ cảnh sử dụng và lưu ý.`;
   } else if (action === 'free_question') {
     const wordTitle = (context && (context.word_title || context.word)) || '';
-    const q = (context && (context.question || context.message)) || prompt || 'Hãy tư vấn cách học tiếng Nhật hiệu quả cho tôi.';
+    const q = (context && (context.question || context.message)) || prompt || (wordTitle && ('Giải thích cách dùng ' + wordTitle)) || 'Hãy tư vấn cách học tiếng Nhật hiệu quả cho tôi.';
     const extraStats = (context && context.stats)
       ? ('Dữ liệu học tập hiện tại: đã học ' + (context.stats.studied || 0) + ' từ, thành thạo ' + (context.stats.mastered || 0) + ' từ, cần ôn ' + (context.stats.needsReview || 0) + ' từ.')
       : '';
@@ -847,7 +475,9 @@ Hãy giải đáp cụ thể, thân thiện, súc tích, đi thẳng vào bản 
 
   // 1. Try real Gemini API first
   try {
-    const geminiRes = await callGemini(userPrompt);
+    const references = getStudyReferences({ action, context, prompt });
+    const evidence = references.length ? '\nDữ liệu từ vựng và ngữ pháp trong bài học: ' + JSON.stringify(references) : '';
+    const geminiRes = await callGemini(userPrompt + evidence, STUDY_POLICY);
     const sanitizedText = sanitizeAiText(geminiRes.text);
 
     let extraData = {};
@@ -867,49 +497,38 @@ Hãy giải đáp cụ thể, thân thiện, súc tích, đi thẳng vào bản 
         nuance: sanitizedText,
         answer: sanitizedText,
         reply: sanitizedText,
-        aiGenerated: true,
-        model: geminiRes.modelUsed,
-        keyIndex: geminiRes.keyIndex
+        aiGenerated: true
       }, extraData)
     };
-  } catch (apiError) {
-    console.warn('[AI Service] Gemini API call was bypassed or timed out, activating Built-in Pedagogical Knowledge Engine:', apiError.message);
-
-    // 2. Built-in Pedagogical Knowledge Engine guarantees immediate, rich, 100% accurate response
-    let fallbackData = {};
-
-    if (action === 'analyze_sentence') {
-      fallbackData = buildSentencePedagogicalData(prompt || (context && context.sentence), context);
-    } else if (action === 'user_diagnosis') {
-      fallbackData = buildRoadmapPedagogicalData(userProgress);
-    } else if (action === 'explain_kanji') {
-      fallbackData = buildKanjiPedagogicalData(context, prompt);
-    } else if (action === 'explain_particle') {
-      fallbackData = buildParticlePedagogicalData(context, prompt);
-    } else if (action === 'explain_vocab') {
-      fallbackData = buildVocabPedagogicalData(context, prompt);
-    } else {
-      fallbackData = buildChatPedagogicalData(prompt || (context && context.question), username);
-    }
-
-    return {
-      success: true,
-      data: Object.assign({
-        aiGenerated: false,
-        engine: 'pedagogical_knowledge_engine'
-      }, fallbackData)
-    };
+  } catch {
+    return generateStudyFallback(params);
   }
 }
 
-module.exports = {
-  generateAiResponse: generateAiResponse,
-  sanitizeAiText: sanitizeAiText,
-  callGemini: callGemini,
-  buildVocabPedagogicalData: buildVocabPedagogicalData,
-  buildKanjiPedagogicalData: buildKanjiPedagogicalData,
-  buildParticlePedagogicalData: buildParticlePedagogicalData,
-  buildSentencePedagogicalData: buildSentencePedagogicalData,
-  buildRoadmapPedagogicalData: buildRoadmapPedagogicalData,
-  buildChatPedagogicalData: buildChatPedagogicalData
-};
+function generateStudyFallback({ action, context, prompt, userProgress }) {
+  const references = getStudyReferences({ action, context, prompt });
+  const lines = references.map(item => [item.word, item.kana && item.kana !== item.word ? '(' + item.kana + ')' : '', '–', item.meaning].filter(Boolean).join(' '));
+  const details = action === 'user_diagnosis' ? buildRoadmapPedagogicalData(userProgress) : {};
+  let reply;
+  if (action === 'user_diagnosis') {
+    const review = userProgress?.reviewWords?.length || 0;
+    reply = 'Tiến độ hiện tại: ' + (userProgress?.masteredCount || 0) + ' từ thành thạo, chuỗi ' + (userProgress?.streak || 0) + ' ngày.\n\n' +
+      (review ? 'Dành 5 phút ôn ' + review + ' từ cần xem lại, sau đó đặt một câu cho mỗi từ khó.' : 'Hôm nay, ôn một bài đã học và tự đặt 3 câu với các mẫu câu trong bài.');
+  } else if (action === 'analyze_sentence') {
+    const sentence = prompt || context?.sentence || '';
+    details.original = sentence;
+    details.breakdown = references.map(item => ({ part: 'Từ vựng', text: item.word, note: item.meaning }));
+    details.advice = 'Hãy xác định vị ngữ ở cuối câu, sau đó tìm trợ từ đánh dấu chủ đề và bổ ngữ.';
+    reply = 'Chưa có bản dịch đã kiểm chứng cho cả câu.' + (lines.length ? '\n\nTừ trong câu: \n' + lines.join('\n') : '') + '\n\n' + details.advice;
+  } else if (lines.length) {
+    reply = lines.join('\n') + '\n\nNguồn: dữ liệu học liệu HYPER.';
+  } else if (['explain_quiz', 'explain_listening'].includes(action) && (context?.correctAnswer || context?.correct_answer)) {
+    reply = 'Đáp án trong bài: ' + (context.correctAnswer || context.correct_answer) +
+      (context.explanation ? '\n\n' + context.explanation : '\n\nChưa có lời giải trong học liệu cho câu này.');
+  } else {
+    reply = 'Chưa tìm thấy câu trả lời đã kiểm chứng trong học liệu. Bạn có thể gửi từ tiếng Nhật, chữ Kanji hoặc mẫu ngữ pháp cụ thể để tra cứu.';
+  }
+  return { success: true, data: { ...details, reply, explanation: reply, answer: reply, aiGenerated: false } };
+}
+
+module.exports = { generateAiResponse, generateStudyFallback, callGemini };

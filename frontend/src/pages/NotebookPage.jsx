@@ -1,4 +1,6 @@
 import React, { useState, useEffect } from 'react';
+import LessonPicker from '../components/LessonPicker';
+import useLessonOptions from '../services/useLessonOptions';
 import { useApp } from '../context/AppContext';
 import { vocabService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -33,10 +35,13 @@ export default function NotebookPage() {
   const [activeSubTab, setActiveSubTab] = useState('review'); // 'review' | 'favorites' | 'mastered'
   const [allWords, setAllWords] = useState([]);
   const [loading, setLoading] = useState(true);
+  const lessonOptions = useLessonOptions(currentLevel || 'N5');
   const [selectedLessonFilter, setSelectedLessonFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
 
   // Fetch all vocabulary once to cross reference with progress & favorites
+  useEffect(() => { setSelectedLessonFilter('all'); }, [currentLevel]);
+
   useEffect(() => {
     const fetchAll = async () => {
       setLoading(true);
@@ -182,20 +187,9 @@ export default function NotebookPage() {
           />
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-slate-500">Lọc theo bài:</span>
-          <select
-            value={selectedLessonFilter}
-            onChange={(e) => setSelectedLessonFilter(e.target.value)}
-            className="px-3 py-1.5 rounded-xl border border-pink-200 bg-white text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-pink-500 cursor-pointer"
-          >
-            <option value="all">Tất cả bài học</option>
-            {Array.from({ length: 25 }, (_, i) => i + 1).map((n) => (
-              <option key={n} value={n}>
-                Bài {n < 10 ? `0${n}` : n}
-              </option>
-            ))}
-          </select>
+        <div className="w-full min-w-0 sm:w-64">
+          <LessonPicker level={currentLevel || 'N5'} lessons={lessonOptions} selected={selectedLessonFilter === 'all' ? 'all' : Number(selectedLessonFilter)}
+                onSelect={value => setSelectedLessonFilter(String(value))} />
         </div>
       </div>
 

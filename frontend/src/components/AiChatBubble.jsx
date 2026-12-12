@@ -1,7 +1,10 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { aiService } from '../services/api';
+import AiReply from './AiReply';
+import { useApp } from '../context/AppContext';
+import { aiService, billingService } from '../services/api';
 import { sounds } from '../services/sounds';
-import { X, Send } from 'lucide-react';
+import { getQuotaStatus, subscribePlanChanges } from '../services/subscription';
+import { X, Send, Crown } from 'lucide-react';
 
 // Bong bóng Trợ lý AI Robot Anime HYPER góc dưới phải: chỉ hiển thị hình linh vật không chữ + hiệu ứng chuyển động cao cấp
 // ZERO ARROWS RULE: Tuyệt đối không dùng ký tự mũi tên
@@ -44,7 +47,20 @@ function RobotMascotFallback() {
 }
 
 export default function AiChatBubble() {
+  const appCtx = useApp();
+  const setActiveTab = appCtx ? appCtx.setActiveTab : function () {};
+  const [quota, setQuota] = useState(getQuotaStatus);
   const [isOpen, setIsOpen] = useState(false);
+
+  useEffect(() => {
+    if (isOpen) billingService.getStatus().catch(() => {});
+  }, [isOpen]);
+
+  useEffect(function () {
+    return subscribePlanChanges(function () {
+      setQuota(getQuotaStatus());
+    });
+  }, []);
   const [imgError, setImgError] = useState(false);
   const [messages, setMessages] = useState([
     {
@@ -78,8 +94,14 @@ export default function AiChatBubble() {
       const aiReply = d && (d.explanation || d.reply || d.nuance || d.answer);
       if (res && res.data && res.data.success && aiReply) {
         sounds.playCorrect();
+        setQuota(getQuotaStatus());
         setMessages(function (prev) {
-          return prev.concat([{ sender: 'ai', text: aiReply, suggestions: d.suggestions }]);
+          return prev.concat([{
+            sender: 'ai',
+            text: aiReply,
+            suggestions: d.suggestions,
+            quotaExceeded: Boolean(res.data.quotaExceeded)
+          }]);
         });
       } else {
         throw new Error('empty');
@@ -88,7 +110,7 @@ export default function AiChatBubble() {
       setMessages(function (prev) {
         return prev.concat([{
           sender: 'ai',
-          text: 'AI Sensei đã ghi nhận câu hỏi của bạn. Hãy thử hỏi chi tiết về 1 từ vựng, mẫu ngữ pháp hoặc chữ Kanji cụ thể để Sensei phân tích kỹ nhất nhé!'
+          text: e.response?.data?.message || 'Chưa kết nối được với Sensei. Bạn có thể gửi lại câu hỏi.'
         }]);
       });
     } finally {
@@ -108,29 +130,20 @@ export default function AiChatBubble() {
           }}
           aria-label="Mở Trợ lý AI Sensei"
           title="AI Sensei HYPER"
-          className="ai-bubble-round ai-mascot-alive relative w-16 h-16 sm:w-20 sm:h-20 p-0 bg-transparent border-0 shadow-none hover:scale-110 active:scale-95 transition-transform duration-300 cursor-pointer flex items-center justify-center focus:outline-none"
+          aria-expanded={isOpen}
+          className="ai-bubble-round ai-mascot-alive relative grid size-16 place-items-center border-0 bg-transparent p-0 shadow-none transition-transform duration-300 hover:scale-110 active:scale-95 sm:size-20"
         >
-          {!imgError ? (
-            <img
-              src="/ai-sensei-mascot-nobg.png"
-              alt="AI Sensei HYPER"
-              onError={function () { setImgError(true); }}
-              className="w-full h-full object-contain select-none pointer-events-none"
-            />
-          ) : (
-            <RobotMascotFallback />
-          )}
+          {imgError ? <RobotMascotFallback /> : <img src="/ai-sensei-mascot-nobg.png" alt="" onError={() => setImgError(true)} className="pointer-events-none size-full select-none object-contain" />}
         </button>
       </div>
 
       {/* Khung chat mở rộng */}
       {isOpen && (
         <div
-          className="fixed right-3 sm:right-6 bottom-[calc(env(safe-area-inset-bottom,0px)+150px)] lg:bottom-24 z-50 w-[calc(100vw-24px)] sm:w-96 bg-white rounded-2xl shadow-2xl border border-pink-100 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4"
-          style={{ height: 'min(480px, calc(100dvh - env(safe-area-inset-bottom, 0px) - 160px))' }}
+          className="learner-chat-panel fixed right-3 sm:right-6 z-50 bg-white rounded-2xl shadow-2xl border border-pink-100 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4"
         >
           {/* Header */}
-          <div className="bg-gradient-to-r from-pink-600 via-rose-500 to-pink-500 px-4 py-3 text-white flex items-center justify-between shadow-sm">
+          <div className="bg-rose-700 px-4 py-3 text-white flex items-center justify-between shadow-sm">
             <div className="flex items-center gap-2.5">
               <span className="w-9 h-9 rounded-full overflow-hidden ring-2 ring-white/80 bg-pink-50 shrink-0">
                 {!imgError ? (
@@ -147,7 +160,7 @@ export default function AiChatBubble() {
               <div>
                 <h5 className="font-extrabold text-sm mb-0 text-white">AI Sensei HYPER</h5>
                 <span className="text-[10.5px] text-pink-100 block -mt-0.5">
-                  Gia sư tiếng Nhật thông minh 24/7
+                  {quota.synced ? `Còn ${quota.chatRemaining}/${quota.chatLimit} lượt chat tuần này (${quota.plan.name})` : 'Đang xác minh số lượt chat'}
                 </span>
               </div>
             </div>
@@ -180,13 +193,23 @@ export default function AiChatBubble() {
                   )}
                   <div
                     className={
-                      'max-w-[82%] px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ' +
+                      'min-w-0 max-w-[82%] break-words px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ' +
                       (m.sender === 'user'
-                        ? 'bg-gradient-to-r from-pink-600 to-rose-500 text-white rounded-tr-sm shadow-sm'
+                        ? 'bg-rose-700 text-white rounded-tr-sm shadow-sm'
                         : 'bg-white text-slate-800 border border-pink-100/80 rounded-tl-sm shadow-sm')
                     }
                   >
-                    <p className="mb-0 whitespace-pre-line">{m.text}</p>
+                    {m.sender === 'ai' ? <AiReply text={m.text} /> : <p className="mb-0 whitespace-pre-line break-words">{m.text}</p>}
+                    {m.quotaExceeded && (
+                      <button
+                        type="button"
+                        onClick={function () { setIsOpen(false); setActiveTab('pricing'); }}
+                        className="mt-2.5 w-full min-h-[34px] px-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white text-[11px] font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Crown size={13} />
+                        <span>Nâng cấp gói ngay</span>
+                      </button>
+                    )}
                     {m.suggestions && m.suggestions.length > 0 && (
                       <div className="mt-2.5 pt-2 border-t border-pink-50 flex flex-wrap gap-1.5">
                         {m.suggestions.map(function (sug, sIdx) {
@@ -227,6 +250,7 @@ export default function AiChatBubble() {
           >
             <input
               type="text"
+              maxLength={2400}
               placeholder="Hỏi về từ vựng, ngữ pháp, kanji..."
               value={input}
               onChange={function (e) { setInput(e.target.value); }}
@@ -235,7 +259,7 @@ export default function AiChatBubble() {
             <button
               type="submit"
               disabled={!input.trim() || loading}
-              className="w-9 h-9 bg-gradient-to-r from-pink-600 to-rose-500 text-white flex items-center justify-center shadow-lotus-sm disabled:opacity-40 transition-transform active:scale-95 cursor-pointer"
+              className="w-9 h-9 bg-rose-700 text-white flex items-center justify-center shadow-lotus-sm disabled:opacity-40 transition-transform active:scale-95 cursor-pointer"
             >
               <Send size={14} />
             </button>

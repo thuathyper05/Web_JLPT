@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import LessonPicker from '../components/LessonPicker';
 import { useApp } from '../context/AppContext';
 import { vocabService, lessonService, speakJapanese } from '../services/api';
 import { sounds } from '../services/sounds';
@@ -22,7 +23,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
-export default function WordMatchPage() {
+export default function WordMatchPage({ paused = false, onPlayingChange } = {}) {
   const { currentLevel, selectedLesson, recordWordProgress, askAi } = useApp();
   const activeLevel = currentLevel || 'N5';
 
@@ -153,24 +154,23 @@ export default function WordMatchPage() {
     }
   }
 
-  useEffect(function () {
-    if (gameState !== 'playing' || gameMode !== 'speed_60s') return;
+  useEffect(() => {
+    onPlayingChange?.(gameState === 'playing');
+  }, [gameState, onPlayingChange]);
 
-    timerRef.current = setInterval(function () {
-      setTimeLeft(function (prev) {
-        if (prev <= 1) {
-          clearInterval(timerRef.current);
-          setGameState('result');
-          sounds.playLevelUp();
-          confetti({ particleCount: 90, spread: 75, origin: { y: 0.5 } });
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
+  useEffect(() => {
+    if (gameState !== 'playing' || gameMode !== 'speed_60s' || paused) return;
+    const timer = setInterval(() => setTimeLeft(time => Math.max(0, time - 1)), 1000);
+    timerRef.current = timer;
+    return () => clearInterval(timer);
+  }, [gameState, gameMode, paused]);
 
-    return function () { clearInterval(timerRef.current); };
-  }, [gameState, gameMode]);
+  useEffect(() => {
+    if (gameState !== 'playing' || gameMode !== 'speed_60s' || timeLeft !== 0) return;
+    setGameState('result');
+    sounds.playLevelUp();
+    confetti({ particleCount: 90, spread: 75, origin: { y: 0.5 } });
+  }, [gameState, gameMode, timeLeft]);
 
   function handleJpClick(card) {
     if (matchedWordIds.has(card.wordId) || wrongMatch.jpId) return;
@@ -293,10 +293,6 @@ export default function WordMatchPage() {
     }, 2000);
   }
 
-  const fallbackLessons = activeLevel === 'N4'
-    ? Array.from({ length: 25 }, function (_, i) { return i + 26; })
-    : Array.from({ length: 25 }, function (_, i) { return i + 1; });
-
   return (
     <div className="space-y-4 sm:space-y-5 max-w-4xl mx-auto pb-16 page-reveal">
       {/* HEADER GỌN SẠCH ĐỒNG BỘ */}
@@ -411,30 +407,8 @@ export default function WordMatchPage() {
               <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider mb-1.5">
                 2. Phạm vi từ vựng ({activeLevel})
               </label>
-              <select
-                value={lessonFilter}
-                onChange={function (e) { setLessonFilter(e.target.value); }}
-                className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs font-bold text-slate-800 cursor-pointer focus:outline-none focus:ring-2 focus:ring-rose-500 truncate"
-              >
-                <option value="all">Tất cả bài học (Cấp độ {activeLevel})</option>
-                {lessonsList.length > 0 ? (
-                  lessonsList.map(function (l) {
-                    return (
-                      <option key={l.lesson_number} value={l.lesson_number}>
-                        Bài {l.lesson_number < 10 ? `0${l.lesson_number}` : l.lesson_number}: {l.title}
-                      </option>
-                    );
-                  })
-                ) : (
-                  fallbackLessons.map(function (n) {
-                    return (
-                      <option key={n} value={n}>
-                        Bài {n < 10 ? `0${n}` : n}
-                      </option>
-                    );
-                  })
-                )}
-              </select>
+              <LessonPicker level={activeLevel} lessons={lessonsList.filter(lesson => lesson.level === activeLevel)} selected={lessonFilter === 'all' ? 'all' : Number(lessonFilter)}
+                onSelect={value => setLessonFilter(String(value))} />
             </div>
 
             <button
@@ -528,22 +502,22 @@ export default function WordMatchPage() {
             </div>
 
             {/* Thanh tiến độ vòng hiện tại */}
-            <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+            <div className="w-full h-2 rounded-full bg-stone-200 overflow-hidden">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-rose-500 to-pink-500 transition-all duration-300"
+                className="h-full rounded-full bg-[#14274e] transition-all duration-300"
                 style={{ width: `${(matchedWordIds.size / 5) * 100}%` }}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:gap-5">
-            {/* Cột Trái: Tiếng Nhật */}
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 p-4 sm:p-5 rounded-2xl border border-stone-300 bg-gradient-to-b from-[#fdf9ee] to-[#f4ead4] shadow-sm">
+            {/* Cột Trái: Thẻ gỗ Tiếng Nhật */}
             <div className="space-y-2.5">
               <div className="flex items-center justify-between px-1">
-                <span className="text-[11px] font-extrabold text-rose-700 uppercase tracking-wider">
-                  Tiếng Nhật
+                <span className="text-[11px] font-extrabold text-[#14274e] uppercase tracking-wider">
+                  Thẻ Tiếng Nhật
                 </span>
-                <span className="text-[10px] text-slate-400 font-semibold hidden sm:inline">Chạm để chọn và nghe</span>
+                <span className="text-[10px] text-stone-500 font-semibold hidden sm:inline">Chạm để chọn và nghe</span>
               </div>
 
               <div className="space-y-2.5">
@@ -559,16 +533,16 @@ export default function WordMatchPage() {
                       type="button"
                       disabled={isMatched}
                       onClick={function () { handleJpClick(card); }}
-                      className={`w-full min-h-[68px] sm:min-h-[76px] p-3.5 rounded-2xl border flex items-center justify-between text-left transition-all cursor-pointer select-none ${
+                      className={`w-full min-h-[68px] sm:min-h-[76px] p-3.5 rounded-xl border-2 flex items-center justify-between text-left transition-all cursor-pointer select-none ${
                         isMatched
-                          ? 'opacity-35 scale-[0.98] bg-emerald-50 border-emerald-200 text-emerald-800 pointer-events-none'
+                          ? 'opacity-35 scale-[0.97] bg-emerald-50 border-emerald-300 text-emerald-800 pointer-events-none'
                           : isWrong
-                          ? 'bg-rose-50 border-rose-500 text-rose-800 ring-2 ring-rose-200'
+                          ? 'bg-rose-50 border-rose-500 border-b-4 text-rose-800'
                           : isHinted
-                          ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200 text-amber-900'
+                          ? 'bg-amber-50 border-amber-500 border-b-4 text-amber-900'
                           : isSelected
-                          ? 'bg-rose-600 text-white border-rose-600 shadow-md ring-2 ring-rose-200'
-                          : 'bg-white border-slate-200/90 hover:border-rose-300 hover:bg-rose-50/30 text-slate-900 shadow-2xs'
+                          ? 'bg-[#14274e] text-white border-[#0c1a36] border-b-4 -translate-y-0.5 shadow-md'
+                          : 'bg-[#fffdf7] border-stone-300 border-b-4 hover:border-[#14274e] hover:-translate-y-0.5 text-[#14274e] shadow-2xs'
                       }`}
                     >
                       <div className="flex flex-col min-w-0">
@@ -625,16 +599,16 @@ export default function WordMatchPage() {
                       type="button"
                       disabled={isMatched}
                       onClick={function () { handleViClick(card); }}
-                      className={`w-full min-h-[68px] sm:min-h-[76px] p-3.5 rounded-2xl border flex items-center justify-between text-left transition-all cursor-pointer select-none ${
+                      className={`w-full min-h-[68px] sm:min-h-[76px] p-3.5 rounded-xl border-2 flex items-center justify-between text-left transition-all cursor-pointer select-none ${
                         isMatched
-                          ? 'opacity-35 scale-[0.98] bg-emerald-50 border-emerald-200 text-emerald-800 pointer-events-none'
+                          ? 'opacity-35 scale-[0.97] bg-emerald-50 border-emerald-300 text-emerald-800 pointer-events-none'
                           : isWrong
-                          ? 'bg-rose-50 border-rose-500 text-rose-800 ring-2 ring-rose-200'
+                          ? 'bg-rose-50 border-rose-500 border-b-4 text-rose-800'
                           : isHinted
-                          ? 'bg-amber-50 border-amber-400 ring-2 ring-amber-200 text-amber-900'
+                          ? 'bg-amber-50 border-amber-500 border-b-4 text-amber-900'
                           : isSelected
-                          ? 'bg-slate-800 text-white border-slate-800 shadow-md ring-2 ring-slate-200'
-                          : 'bg-white border-slate-200/90 hover:border-slate-400 hover:bg-slate-50/70 text-slate-800 shadow-2xs'
+                          ? 'bg-[#b51f37] text-white border-[#881326] border-b-4 -translate-y-0.5 shadow-md'
+                          : 'bg-[#fffdf7] border-stone-300 border-b-4 hover:border-[#b51f37] hover:-translate-y-0.5 text-slate-900 shadow-2xs'
                       }`}
                     >
                       <span className="text-xs sm:text-sm font-bold leading-snug line-clamp-2">

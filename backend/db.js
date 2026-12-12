@@ -1,69 +1,15 @@
 const { Pool } = require('pg');
-const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 const { autoInitDatabase } = require('./init_db');
 
-// Load comprehensive multi-level JSON datasets with fallback
-const dataDir = path.join(__dirname, 'data');
-
-let allVocabularies = [];
-let allLessons = [];
-let allKanji = [];
-let allGrammar = [];
-let allParticles = [];
-let allParticleExercises = [];
-
-try {
-  if (fs.existsSync(path.join(dataDir, 'all_vocabularies.json'))) {
-    allVocabularies = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_vocabularies.json'), 'utf8'));
-  }
-  if (fs.existsSync(path.join(dataDir, 'all_lessons.json'))) {
-    allLessons = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_lessons.json'), 'utf8'));
-  }
-  if (fs.existsSync(path.join(dataDir, 'all_kanji.json'))) {
-    allKanji = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_kanji.json'), 'utf8'));
-  }
-  if (fs.existsSync(path.join(dataDir, 'all_grammar.json'))) {
-    allGrammar = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_grammar.json'), 'utf8'));
-  }
-  if (fs.existsSync(path.join(dataDir, 'all_particles.json'))) {
-    allParticles = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_particles.json'), 'utf8'));
-  }
-  if (fs.existsSync(path.join(dataDir, 'all_particle_exercises.json'))) {
-    allParticleExercises = JSON.parse(fs.readFileSync(path.join(dataDir, 'all_particle_exercises.json'), 'utf8'));
-  }
-} catch (e) {
-  console.warn('[Data Engine] Warning reading all_* datasets:', e.message);
-}
-
-// Fallback to N5 files if all_* not yet generated
-if (allVocabularies.length === 0 && fs.existsSync(path.join(dataDir, 'n5_full_lessons.json'))) {
-  const n5Raw = JSON.parse(fs.readFileSync(path.join(dataDir, 'n5_full_lessons.json'), 'utf8'));
-  let idC = 1;
-  Object.keys(n5Raw).forEach((lKey) => {
-    const lNum = parseInt(lKey);
-    const words = n5Raw[lKey];
-    if (Array.isArray(words)) {
-      words.forEach((w) => {
-        allVocabularies.push({
-          id: idC++,
-          level: 'N5',
-          lesson_number: lNum,
-          kanji: w.kanji || '',
-          kana: w.kana || '',
-          clean_kana: w.clean_kana || w.kana || '',
-          romaji: w.romaji || '',
-          vietnamese: w.vietnamese || '',
-          clean_vietnamese: w.clean_vietnamese || w.vietnamese || '',
-          example_jp: w.example_jp || '',
-          example_vi: w.example_vi || '',
-          usage_note: w.usage_note || ''
-        });
-      });
-    }
-  });
-}
+// Versioned study content is shared across PostgreSQL and offline mode.
+const allVocabularies = require('./data/all_vocabularies.json');
+const allLessons = require('./data/all_lessons.json');
+const allKanji = require('./data/all_kanji.json');
+const allGrammar = require('./data/all_grammar.json');
+const allParticles = require('./data/all_particles.json');
+const allParticleExercises = require('./data/all_particle_exercises.json');
 
 let pool = null;
 let isDbConnected = false;
@@ -78,10 +24,10 @@ if (process.env.DATABASE_URL) {
 
     pool.query('SELECT 1', async (err) => {
       if (!err) {
-        isDbConnected = true;
         console.log('[PostgreSQL] Connected to Cloud database successfully via DATABASE_URL.');
         try {
           await autoInitDatabase(pool);
+          isDbConnected = true;
         } catch (initErr) {
           console.warn('[PostgreSQL Auto-Init] Warning:', initErr.message);
         }
@@ -106,10 +52,10 @@ if (process.env.DATABASE_URL) {
 
     pool.query('SELECT 1', async (err) => {
       if (!err) {
-        isDbConnected = true;
         console.log('[PostgreSQL] Connected to database successfully.');
         try {
           await autoInitDatabase(pool);
+          isDbConnected = true;
         } catch (initErr) {
           console.warn('[PostgreSQL Auto-Init] Warning:', initErr.message);
         }

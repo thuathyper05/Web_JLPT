@@ -74,6 +74,7 @@ export default function KanjiPage() {
 
   // Modal chi tiết chữ Hán
   const [selectedKanji, setSelectedKanji] = useState(null);
+  const [exampleResult, setExampleResult] = useState(null);
   const [detailModalTab, setDetailModalTab] = useState('mnemonic');
 
   // Trạng thái bài tập & thi thử JLPT
@@ -91,10 +92,30 @@ export default function KanjiPage() {
   const [isMockExam, setIsMockExam] = useState(false);
 
   const activeLevel = currentLevel || 'N5';
+  const exampleKey = selectedKanji ? selectedKanji.level + ':' + selectedKanji.kanji : '';
+  const examples = exampleResult?.key === exampleKey ? exampleResult.examples : null;
+
+  useEffect(() => {
+    if (!selectedKanji) return;
+    const { kanji, level } = selectedKanji;
+    const controller = new AbortController();
+    kanjiService.getExamples(kanji, level, controller.signal)
+      .then(({ data }) => {
+        if (!controller.signal.aborted) setExampleResult({ key: exampleKey, examples: data.examples });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setExampleResult({ key: exampleKey, examples: selectedKanji.examples || [], failed: true });
+      });
+    return () => controller.abort();
+  }, [selectedKanji, exampleKey]);
 
   // Tải danh sách Kanji theo cấp độ hiện tại
   useEffect(function () {
     let isMounted = true;
+    setSearch('');
+    setSelectedTopicFilter('all');
+    setStatusFilter('all');
+    setKanjiList([]);
     async function fetchKanji() {
       setLoading(true);
       try {
@@ -400,7 +421,7 @@ export default function KanjiPage() {
       <div className="ui-card p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg overflow-x-auto no-scrollbar max-w-full">
             {[
-              { id: 'vault', label: 'Kho Hán tự', icon: Layers, count: filteredKanjiList.length },
+              { id: 'vault', label: 'Kho Hán tự', icon: Layers, count: kanjiList.length },
               { id: 'writing', label: 'Tập viết', icon: Edit3 },
               { id: 'roadmap', label: 'Lộ trình', icon: Compass },
               { id: 'practice', label: 'Luyện tập', icon: ListChecks }
@@ -1118,22 +1139,6 @@ export default function KanjiPage() {
                       {selectedKanji.meaning}
                     </p>
                   </div>
-
-                  {/* Âm On & Kun */}
-                  <div className="w-full grid grid-cols-2 gap-2 pt-1">
-                    <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Âm On</span>
-                      <span className="text-xs font-bold font-jp text-pink-700">
-                        {selectedKanji.onyomi || 'Chưa có'}
-                      </span>
-                    </div>
-                    <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase block">Âm Kun</span>
-                      <span className="text-xs font-bold font-jp text-emerald-700">
-                        {selectedKanji.kunyomi || 'Chưa có'}
-                      </span>
-                    </div>
-                  </div>
                 </div>
 
                 {/* Hành động gọn 2 hàng */}
@@ -1194,6 +1199,31 @@ export default function KanjiPage() {
               <div className="md:col-span-7 p-5 sm:p-6 space-y-4 overflow-y-auto">
                 {detailModalTab === 'mnemonic' ? (
                   <>
+                    <section aria-label="Cách đọc và bộ thủ" className="space-y-2">
+                      <h3 className="text-sm font-bold text-slate-800">Cách đọc</h3>
+                      <div className="w-full grid grid-cols-2 gap-2 pt-1">
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Âm On</span>
+                          <span className="text-xs font-bold font-jp text-pink-700">
+                            {selectedKanji.onyomi || 'Chưa có'}
+                          </span>
+                          {selectedKanji.onyomi_romaji && <p className="text-[11px] text-slate-500">{selectedKanji.onyomi_romaji}</p>}
+                        </div>
+                        <div className="p-2.5 rounded-xl bg-white border border-slate-200/80">
+                          <span className="text-[10px] font-bold text-slate-400 uppercase block">Âm Kun</span>
+                          <span className="text-xs font-bold font-jp text-emerald-700">
+                            {selectedKanji.kunyomi || 'Chưa có'}
+                          </span>
+                          {selectedKanji.kunyomi_romaji && <p className="text-[11px] text-slate-500">{selectedKanji.kunyomi_romaji}</p>}
+                        </div>
+                      </div>
+                      <div className="mt-1 space-y-1 text-xs text-slate-600">
+                        {selectedKanji.radical_vi && <p>Bộ thủ · {selectedKanji.radical_vi}</p>}
+                        {selectedKanji.grade && <p>Khối lớp · {selectedKanji.grade}</p>}
+                        {selectedKanji.frequency && <p>Hạng tần suất · {selectedKanji.frequency}</p>}
+                      </div>
+                    </section>
+
                     {selectedKanjiMnemonic && selectedKanjiMnemonic.radicals && selectedKanjiMnemonic.radicals.length > 0 && (
                       <div className="space-y-2">
                         <span className="text-xs font-bold text-slate-500 block">Bộ thủ cấu thành</span>
@@ -1231,11 +1261,14 @@ export default function KanjiPage() {
                       </div>
                     )}
 
-                    {selectedKanji.examples && selectedKanji.examples.length > 0 && (
-                      <div className="space-y-2 pt-1">
+                    <div className="space-y-2 pt-1">
                         <span className="text-xs font-bold text-slate-500 block">Từ ghép thông dụng</span>
+                        {examples === null && <p className="text-xs text-slate-500">Đang tải từ ghép…</p>}
+                        {examples?.length === 0 && (
+                          <p className="text-xs text-slate-500">{exampleResult.failed ? 'Chưa tải được từ ghép.' : 'Chưa có từ ghép phù hợp trong kho từ vựng.'}</p>
+                        )}
                         <div className="space-y-1.5">
-                          {selectedKanji.examples.map(function (ex, exIdx) {
+                          {examples?.map(function (ex, exIdx) {
                             const w = typeof ex === 'string' ? ex : (ex.word || ex.w || '');
                             const k = typeof ex === 'object' ? (ex.reading || ex.k || '') : '';
                             const m = typeof ex === 'object' ? (ex.meaning || ex.m || '') : '';
@@ -1245,6 +1278,7 @@ export default function KanjiPage() {
                                   <strong className="font-jp text-slate-900 mr-2 text-sm">{w}</strong>
                                   {k && <span className="text-pink-600 font-jp mr-2">({k})</span>}
                                   {m && <span className="text-slate-600">{m}</span>}
+                                  {ex.level && ex.level !== selectedKanji.level && <span className="ml-2 text-[11px] font-semibold text-slate-500">{ex.level}</span>}
                                 </div>
                                 <button
                                   type="button"
@@ -1258,8 +1292,7 @@ export default function KanjiPage() {
                             );
                           })}
                         </div>
-                      </div>
-                    )}
+                    </div>
                   </>
                 ) : (
                   <KanjiStrokeCanvas

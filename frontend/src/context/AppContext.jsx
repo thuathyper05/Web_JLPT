@@ -12,6 +12,81 @@ export function getYesterdayYMD(d) {
   return getLocalYMD(date);
 }
 
+// Quy tắc chuỗi chuẩn: chỉ tăng chuỗi khi học đủ target_per_day trong ngày; bỏ ngày sẽ mất chuỗi
+export function evaluateDailyGoalStreak(input, todayStr, yesterdayStr) {
+  const safe = (input && typeof input === 'object') ? input : {};
+  const target = Math.max(1, Math.min(100, parseInt(safe.target_per_day, 10) || 10));
+  const dailyCounts = (safe.daily_study_counts && typeof safe.daily_study_counts === 'object')
+    ? safe.daily_study_counts
+    : {};
+  const todayWords = parseInt(dailyCounts[todayStr], 10) || 0;
+  const yesterdayWords = parseInt(dailyCounts[yesterdayStr], 10) || 0;
+  const todayMet = todayWords >= target;
+  const yesterdayMet = yesterdayWords >= target;
+  const prevStreak = Math.max(0, parseInt(safe.current_streak, 10) || 0);
+
+  let prevCompleted = safe.last_completed_date ? String(safe.last_completed_date).slice(0, 10) : null;
+  if (!prevCompleted && safe.last_active_date) {
+    const cleanLast = String(safe.last_active_date).slice(0, 10);
+    const lastCount = parseInt(dailyCounts[cleanLast], 10) || 0;
+    if (lastCount >= target) {
+      prevCompleted = cleanLast;
+    } else if (cleanLast === yesterdayStr && prevStreak > 0 && Object.keys(dailyCounts).length === 0) {
+      prevCompleted = yesterdayStr;
+    }
+  }
+
+  let nextStreak = prevStreak;
+  let nextCompleted = prevCompleted;
+
+  if (todayMet) {
+    if (prevCompleted === todayStr) {
+      nextStreak = Math.max(1, prevStreak);
+      nextCompleted = todayStr;
+    } else if (prevCompleted === yesterdayStr) {
+      nextStreak = prevStreak + 1;
+      nextCompleted = todayStr;
+    } else if (yesterdayMet) {
+      nextStreak = Math.max(1, prevStreak) + 1;
+      nextCompleted = todayStr;
+    } else {
+      nextStreak = 1;
+      nextCompleted = todayStr;
+    }
+  } else {
+    if (prevCompleted === todayStr) {
+      if (yesterdayMet) {
+        nextStreak = Math.max(1, prevStreak - 1);
+        nextCompleted = yesterdayStr;
+      } else {
+        nextStreak = 0;
+        nextCompleted = null;
+      }
+    } else if (prevCompleted === yesterdayStr) {
+      nextStreak = prevStreak;
+      nextCompleted = yesterdayStr;
+    } else {
+      nextStreak = 0;
+      nextCompleted = null;
+    }
+  }
+
+  const nextLongest = Math.max(parseInt(safe.longest_streak, 10) || 0, nextStreak);
+  const streakIncreased = todayMet && prevCompleted !== todayStr && nextStreak > prevStreak;
+
+  return {
+    current_streak: nextStreak,
+    longest_streak: nextLongest,
+    today_words_count: todayWords,
+    target_per_day: target,
+    last_completed_date: nextCompleted,
+    last_active_date: nextCompleted,
+    target_met: todayMet,
+    streak_increased: streakIncreased,
+    prev_streak: prevStreak
+  };
+}
+
 // Normalize user shape across Google OAuth, Facebook, DB and LocalStorage
 export function normalizeUser(u) {
   if (!u || typeof u !== 'object') return null;
@@ -45,8 +120,9 @@ export function normalizeProgress(raw) {
   return normalized;
 }
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authService, progressService, aiService } from '../services/api';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
+import { authService, progressService, aiService, billingService } from '../services/api';
+import { resetClientBillingState } from '../services/subscription';
 import { sounds } from '../services/sounds';
 
 const AppContext = createContext();
@@ -81,6 +157,13 @@ export const AppProvider = ({ children }) => {
 
   // XP Rewards Modal State
   const [xpModalOpen, setXpModalOpen] = useState(false);
+
+  // Streak Celebration Overlay State (hiệu ứng hoạt ảnh cao cấp khi đạt mục tiêu tăng chuỗi)
+  const [streakCelebration, setStreakCelebration] = useState(null);
+  const dismissStreakCelebration = function () {
+    setStreakCelebration(null);
+  };
+  const streakTrackerRef = useRef({ initialized: false, streak: 0, completedDate: null });
 
   // Desktop Sidebar Collapse State
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
@@ -119,7 +202,7 @@ export const AppProvider = ({ children }) => {
     loading: false
   });
 
-  // Gamification & Progress State (Real Tracking: học thì mới có chuỗi)
+  // Gamification & Progress State (Real Tracking: học đủ mục tiêu ngày mới tăng chuỗi)
   const defaultGamification = {
     total_xp: 0,
     current_streak: 0,
@@ -128,6 +211,7 @@ export const AppProvider = ({ children }) => {
     today_words_count: 0,
     target_per_day: 10,
     last_active_date: null,
+    last_completed_date: null,
     daily_study_counts: {}
   };
 
@@ -237,28 +321,21 @@ export const AppProvider = ({ children }) => {
         });
       }
 
-      const todayWords = dailyCounts[todayStr] || 0;
-      let streak = safePrev.current_streak || 0;
-      const cleanLastActive = safePrev.last_active_date ? String(safePrev.last_active_date).slice(0, 10) : null;
-
-      if (!cleanLastActive) {
-        streak = todayWords > 0 ? 1 : 0;
-      } else if (cleanLastActive === todayStr) {
-        if (todayWords > 0 && streak === 0) streak = 1;
-      } else if (cleanLastActive === yesterdayStr) {
-        // Đã học hôm qua: giữ nguyên chuỗi chờ học hôm nay
-      } else {
-        // Bị ngắt quãng quá 1 ngày: nếu hôm nay đã học thì bắt đầu 1, chưa học thì 0
-        streak = todayWords > 0 ? 1 : 0;
-      }
+      const evaluated = evaluateDailyGoalStreak({
+        ...safePrev,
+        daily_study_counts: dailyCounts,
+        target_per_day: safePrev.target_per_day || 10
+      }, todayStr, yesterdayStr);
 
       const updated = {
         ...safePrev,
-        current_streak: streak,
-        today_words_count: todayWords,
-        target_per_day: safePrev.target_per_day || 10,
+        current_streak: evaluated.current_streak,
+        longest_streak: evaluated.longest_streak,
+        today_words_count: evaluated.today_words_count,
+        target_per_day: evaluated.target_per_day,
         daily_study_counts: dailyCounts,
-        last_active_date: todayWords > 0 ? todayStr : safePrev.last_active_date
+        last_completed_date: evaluated.last_completed_date,
+        last_active_date: evaluated.last_active_date
       };
       try {
         localStorage.setItem('nihongo_gamification', JSON.stringify(updated));
@@ -279,10 +356,12 @@ export const AppProvider = ({ children }) => {
             // Authoritative multi-device cloud sync
             syncUserCloudProgress();
           }
-        } catch {
-          localStorage.removeItem('nihongo_token');
-          localStorage.removeItem('nihongo_cached_user');
-          setUser(null);
+        } catch (error) {
+          if (error.response?.status === 401 && localStorage.getItem('nihongo_token') === token) {
+            localStorage.removeItem('nihongo_token');
+            localStorage.removeItem('nihongo_cached_user');
+            setUser(null);
+          }
         }
       }
       setAuthLoading(false);
@@ -292,6 +371,29 @@ export const AppProvider = ({ children }) => {
   }, []);
 
   // Persist guest progress
+  useEffect(() => {
+    function clearLockedSession() {
+      localStorage.removeItem('nihongo_token');
+      localStorage.removeItem('nihongo_cached_user');
+      setUser(null);
+    }
+    window.addEventListener('account-locked', clearLockedSession);
+    return () => window.removeEventListener('account-locked', clearLockedSession);
+  }, []);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const check = () => {
+      if (!document.hidden && localStorage.getItem('nihongo_token')) authService.getMe().catch(() => {});
+    };
+    const timer = setInterval(check, 10000);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [user?.id]);
+
   useEffect(() => {
     try {
       localStorage.setItem('nihongo_guest_progress', JSON.stringify(guestProgress));
@@ -305,11 +407,47 @@ export const AppProvider = ({ children }) => {
     } catch {}
   }, [favorites]);
 
-  // Persist gamification
-  useEffect(() => {
+  // Persist gamification & kích hoạt hoạt ảnh tăng chuỗi chính xác khi hoàn thành mục tiêu hôm nay
+  useEffect(function () {
     try {
       localStorage.setItem('nihongo_gamification', JSON.stringify(gamification));
-    } catch {}
+    } catch (e) {}
+
+    const todayStr = getLocalYMD();
+    const curStreak = gamification ? (gamification.current_streak || 0) : 0;
+    const curCompleted = gamification && gamification.last_completed_date
+      ? String(gamification.last_completed_date).slice(0, 10)
+      : null;
+
+    if (!streakTrackerRef.current.initialized) {
+      streakTrackerRef.current = {
+        initialized: true,
+        streak: curStreak,
+        completedDate: curCompleted
+      };
+      return;
+    }
+
+    const prevStreak = streakTrackerRef.current.streak;
+    const prevCompleted = streakTrackerRef.current.completedDate;
+
+    if (curCompleted === todayStr && prevCompleted !== todayStr && curStreak > prevStreak) {
+      try { sounds.playLevelUp(); } catch (e) {}
+      setStreakCelebration({
+        prevStreak: prevStreak,
+        newStreak: curStreak,
+        targetWords: gamification.target_per_day || 10,
+        todayWords: gamification.today_words_count || (gamification.target_per_day || 10),
+        bonusXp: 25,
+        timestamp: Date.now()
+      });
+    }
+
+    streakTrackerRef.current = {
+      initialized: true,
+      streak: curStreak,
+      completedDate: curCompleted
+    };
   }, [gamification]);
 
   // Persist user perks
@@ -386,6 +524,11 @@ export const AppProvider = ({ children }) => {
   const isFavorite = (wordId) => !favorites[wordId];
 
   // Open Auth modal
+  // Đồng bộ trạng thái gói & hạn mức AI chuẩn từ server mỗi khi đăng nhập/đăng xuất
+  useEffect(function () {
+    billingService.getStatus().catch(function () {});
+  }, [user]);
+
   const openAuth = (mode = 'login') => {
     sounds.playFlip();
     setAuthMode(mode);
@@ -421,17 +564,28 @@ export const AppProvider = ({ children }) => {
               }
             }
             const todayStr = getLocalYMD();
-            const todayCount = mergedCounts[todayStr] || 0;
+            const yesterdayStrSync = getYesterdayYMD();
+            const mergedTarget = g.target_per_day || prev.target_per_day || 10;
+            const evaluatedSync = evaluateDailyGoalStreak({
+              ...prev,
+              ...g,
+              current_streak: Math.max(prev.current_streak || 0, g.current_streak || 0),
+              longest_streak: Math.max(prev.longest_streak || 0, g.longest_streak || 0),
+              target_per_day: mergedTarget,
+              daily_study_counts: mergedCounts,
+              last_completed_date: g.last_completed_date || prev.last_completed_date || g.last_active_date || prev.last_active_date
+            }, todayStr, yesterdayStrSync);
             const mergedGam = {
               ...prev,
               ...g,
               total_xp: Math.max(prev.total_xp || 0, g.total_xp || 0),
-              current_streak: Math.max(prev.current_streak || 0, g.current_streak || 0),
-              longest_streak: Math.max(prev.longest_streak || 0, g.longest_streak || 0),
-              today_words_count: Math.max(prev.today_words_count || 0, g.today_words_count || 0, todayCount),
-              target_per_day: g.target_per_day || prev.target_per_day || 10,
+              current_streak: evaluatedSync.current_streak,
+              longest_streak: evaluatedSync.longest_streak,
+              today_words_count: evaluatedSync.today_words_count,
+              target_per_day: evaluatedSync.target_per_day,
               daily_study_counts: mergedCounts,
-              last_active_date: (todayCount > 0) ? todayStr : (g.last_active_date || prev.last_active_date)
+              last_completed_date: evaluatedSync.last_completed_date,
+              last_active_date: evaluatedSync.last_active_date
             };
             try {
               localStorage.setItem('nihongo_gamification', JSON.stringify(mergedGam));
@@ -447,6 +601,7 @@ export const AppProvider = ({ children }) => {
 
   const logout = () => {
     sounds.playFlip();
+    resetClientBillingState();
     localStorage.removeItem('nihongo_token');
     localStorage.removeItem('nihongo_cached_user');
     localStorage.removeItem('nihongo_guest_progress');
@@ -489,31 +644,22 @@ export const AppProvider = ({ children }) => {
     setGamification(function (prev) {
       const dailyCounts = Object.assign({}, prev.daily_study_counts || {});
       dailyCounts[todayStr] = (dailyCounts[todayStr] || 0) + 1;
-      const todayCount = dailyCounts[todayStr];
 
-      let streak = prev.current_streak || 0;
-      const cleanLastActive = prev.last_active_date ? String(prev.last_active_date).slice(0, 10) : null;
-
-      if (cleanLastActive !== todayStr) {
-        if (cleanLastActive === yesterdayStr && streak > 0) {
-          streak += 1;
-        } else {
-          streak = 1;
-        }
-      } else if (streak === 0) {
-        streak = 1;
-      }
-
-      const longest = Math.max(prev.longest_streak || 0, streak);
+      const evaluated = evaluateDailyGoalStreak({
+        ...prev,
+        daily_study_counts: dailyCounts,
+        target_per_day: prev.target_per_day || 10
+      }, todayStr, yesterdayStr);
 
       const updated = {
         ...prev,
-        total_xp: (prev.total_xp || 0) + xpGained,
-        current_streak: streak,
-        longest_streak: longest,
-        today_words_count: todayCount,
-        target_per_day: prev.target_per_day || 10,
-        last_active_date: todayStr,
+        total_xp: (prev.total_xp || 0) + xpGained + (evaluated.streak_increased ? 25 : 0),
+        current_streak: evaluated.current_streak,
+        longest_streak: evaluated.longest_streak,
+        today_words_count: evaluated.today_words_count,
+        target_per_day: evaluated.target_per_day,
+        last_completed_date: evaluated.last_completed_date,
+        last_active_date: evaluated.last_active_date,
         daily_study_counts: dailyCounts
       };
       try {
@@ -534,16 +680,24 @@ export const AppProvider = ({ children }) => {
                 mergedCounts[k] = Math.max(mergedCounts[k] || 0, parseInt(v, 10) || 0);
               }
             }
+            const evalServer = evaluateDailyGoalStreak({
+              ...prev,
+              ...serverGam,
+              daily_study_counts: mergedCounts,
+              target_per_day: serverGam.target_per_day || prev.target_per_day || 10,
+              last_completed_date: serverGam.last_completed_date || prev.last_completed_date || serverGam.last_active_date
+            }, todayStr, yesterdayStr);
             const updated = {
               ...prev,
               ...serverGam,
               total_xp: Math.max(prev.total_xp || 0, serverGam.total_xp || 0),
-              current_streak: Math.max(prev.current_streak || 0, serverGam.current_streak || 0),
-              longest_streak: Math.max(prev.longest_streak || 0, serverGam.longest_streak || 0),
-              today_words_count: Math.max(prev.today_words_count || 0, serverGam.today_words_count || 0),
-              target_per_day: serverGam.target_per_day || prev.target_per_day || 10,
+              current_streak: evalServer.current_streak,
+              longest_streak: evalServer.longest_streak,
+              today_words_count: evalServer.today_words_count,
+              target_per_day: evalServer.target_per_day,
               daily_study_counts: mergedCounts,
-              last_active_date: todayStr
+              last_completed_date: evalServer.last_completed_date,
+              last_active_date: evalServer.last_active_date
             };
             try {
               localStorage.setItem('nihongo_gamification', JSON.stringify(updated));
@@ -557,9 +711,24 @@ export const AppProvider = ({ children }) => {
 
   const setDailyTarget = function (num) {
     const target = Math.max(1, Math.min(100, parseInt(num, 10) || 10));
+    const todayStr = getLocalYMD();
+    const yesterdayStr = getYesterdayYMD();
     sounds.playFlip();
     setGamification(function (prev) {
-      const updated = { ...prev, target_per_day: target };
+      const evaluated = evaluateDailyGoalStreak({
+        ...prev,
+        target_per_day: target
+      }, todayStr, yesterdayStr);
+      const updated = {
+        ...prev,
+        target_per_day: evaluated.target_per_day,
+        current_streak: evaluated.current_streak,
+        longest_streak: evaluated.longest_streak,
+        today_words_count: evaluated.today_words_count,
+        last_completed_date: evaluated.last_completed_date,
+        last_active_date: evaluated.last_active_date,
+        total_xp: (prev.total_xp || 0) + (evaluated.streak_increased ? 25 : 0)
+      };
       try {
         localStorage.setItem('nihongo_gamification', JSON.stringify(updated));
       } catch (err) {}
@@ -736,6 +905,8 @@ export const AppProvider = ({ children }) => {
         toggleSidebarCollapse,
         xpModalOpen,
         setXpModalOpen,
+        streakCelebration,
+        dismissStreakCelebration,
         userPerks,
         spendXp
       }}

@@ -1,33 +1,39 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { useApp } from './context/AppContext';
 import Sidebar from './components/Sidebar';
 import Header from './components/Header';
 import MobileBottomNav from './components/MobileBottomNav';
 import AuthModal from './components/AuthModal';
+import AnnouncementPopup from './components/AnnouncementPopup';
 import AiExplainModal from './components/AiExplainModal';
 import AiChatBubble from './components/AiChatBubble';
 import SignatureLoader from './components/SignatureLoader';
 import AppUpdateBanner from './components/AppUpdateBanner';
 import LevelOnboardingModal from './components/LevelOnboardingModal';
+import StreakCelebrationModal from './components/StreakCelebrationModal';
 
+import AppFooter from './components/AppFooter';
 import DashboardPage from './pages/DashboardPage';
-import LessonsPage from './pages/LessonsPage';
-import KanjiPage from './pages/KanjiPage';
-import ParticlesPage from './pages/ParticlesPage';
-import FlashcardPage from './pages/FlashcardPage';
-import ListeningPage from './pages/ListeningPage';
-import QuizPage from './pages/QuizPage';
-import MockExamPage from './pages/MockExamPage';
-import PracticePage from './pages/PracticePage';
-import WordMatchPage from './pages/WordMatchPage';
-import GamesPage from './pages/GamesPage';
-import NotebookPage from './pages/NotebookPage';
-import DictionaryPage from './pages/DictionaryPage';
-import AiSenseiPage from './pages/AiSenseiPage';
-import SupportPage from './pages/SupportPage';
-import ForumPage from './pages/ForumPage';
-import LevelComingSoonPage from './pages/LevelComingSoonPage';
-import AdminPage from './pages/AdminPage';
+
+const LessonsPage = lazy(() => import('./pages/LessonsPage'));
+const KanjiPage = lazy(() => import('./pages/KanjiPage'));
+const ParticlesPage = lazy(() => import('./pages/ParticlesPage'));
+const FlashcardPage = lazy(() => import('./pages/FlashcardPage'));
+const PracticePage = lazy(() => import('./pages/PracticePage'));
+const WordMatchPage = lazy(() => import('./pages/WordMatchPage'));
+const NotebookPage = lazy(() => import('./pages/NotebookPage'));
+const DictionaryPage = lazy(() => import('./pages/DictionaryPage'));
+const AiSenseiPage = lazy(() => import('./pages/AiSenseiPage'));
+const SupportPage = lazy(() => import('./pages/SupportPage'));
+const ResourcesPage = lazy(() => import('./pages/ResourcesPage'));
+const PricingPage = lazy(() => import('./pages/PricingPage'));
+const LevelComingSoonPage = lazy(() => import('./pages/LevelComingSoonPage'));
+const ListeningPage = lazy(() => import('./pages/ListeningPage'));
+const QuizPage = lazy(() => import('./pages/QuizPage'));
+const AdminPage = lazy(() => import('./pages/AdminPage'));
+
+const MockExamPage = lazy(() => import('./pages/MockExamPage'));
+const GamesPage = lazy(() => import('./pages/GamesPage'));
 
 export default function App() {
   const { activeTab, pageLoading, loadingMessage, sidebarCollapsed, toggleSidebarCollapse } = useApp();
@@ -61,7 +67,7 @@ export default function App() {
   }, []);
 
   if (isAdminPath) {
-    return <AdminPage />;
+    return <Suspense fallback={<SignatureLoader message="Đang tải trang quản trị" />}><AdminPage /></Suspense>;
   }
 
   function renderContent() {
@@ -96,10 +102,12 @@ export default function App() {
       case 'ai_sensei':
       case 'sensei':
         return <AiSenseiPage />;
+      case 'resources':
+        return <ResourcesPage />;
       case 'support':
         return <SupportPage />;
-      case 'forum':
-        return <ForumPage />;
+      case 'pricing':
+        return <PricingPage />;
       case 'level-coming-soon':
         return <LevelComingSoonPage />;
       default:
@@ -107,20 +115,9 @@ export default function App() {
     }
   }
 
-  if (activeTab === 'forum') {
-    return (
-      <div className="min-h-screen bg-[#fcfcfd] text-slate-900 font-sans antialiased">
-        {pageLoading && <SignatureLoader message={loadingMessage} />}
-        <ForumPage />
-        <AiChatBubble />
-        <AiExplainModal />
-        <AuthModal />
-      </div>
-    );
-  }
 
   return (
-    <div className="min-h-screen text-slate-800 flex relative">
+    <div className="learner-shell min-h-dvh text-slate-800 flex relative">
       {/* Skip link chuẩn WCAG 2.2 cho điều hướng bàn phím */}
       <a
         href="#main-content"
@@ -141,14 +138,17 @@ export default function App() {
       />
 
       {/* ── 2. MAIN CONTENT WRAPPER ── */}
-      <div className={'flex-1 flex flex-col min-w-0 transition-all duration-300 ' + (sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64')}>
+      <div className={'flex-1 flex flex-col min-w-0 lg:transition-[padding-left] lg:duration-300 ' + (sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64')}>
         {/* Sticky Top Header */}
         <Header onOpenMobileMenu={function () { setMobileSidebarOpen(true); }} />
 
         {/* Dynamic View Area */}
-        <main id="main-content" tabIndex={-1} className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-12 max-w-7xl w-full mx-auto focus:outline-none">
-          {renderContent()}
+        <main id="main-content" tabIndex={-1} className="learner-content min-h-[calc(100dvh-var(--header-height))] flex-1 min-w-0 p-4 sm:p-6 lg:p-8 pb-24 lg:pb-12 max-w-7xl w-full mx-auto focus:outline-none">
+          <Suspense fallback={<p role="status" className="study-notice">Đang tải trang…</p>}>
+            {renderContent()}
+          </Suspense>
         </main>
+        <AppFooter />
       </div>
 
       {/* ── 3. MOBILE BOTTOM NAVIGATION ── */}
@@ -162,12 +162,16 @@ export default function App() {
 
       {/* ── 6. AUTHENTICATION MODAL ── */}
       <AuthModal />
+        <AnnouncementPopup />
 
       {/* ── 7. LIVE APP UPDATE NOTIFICATION BANNER ── */}
       <AppUpdateBanner />
 
       {/* ── 8. DIALOG CHỌN CẤP ĐỘ CHO NGƯỜI MỚI ── */}
       <LevelOnboardingModal />
+
+      {/* ── 9. HIỆU ỨNG HOẠT ẢNH TĂNG CHUỖI CAO CẤP ── */}
+      <StreakCelebrationModal />
     </div>
   );
 }
