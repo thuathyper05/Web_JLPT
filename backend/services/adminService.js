@@ -97,6 +97,30 @@ async function logActivity(req, action, details = {}, userId = null, userEmail =
 /**
  * Admin Middleware: Enforces Strict Authentication for Sole Admin Account
  */
+const adminPageCookie = 'hyper_admin_page';
+const adminSessionSeconds = 2 * 60 * 60;
+const adminCookieOptions = { path: '/admin', httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production' };
+
+function verifyAdminToken(token, audience) {
+  if (!token || !ADMIN_EMAIL || !ADMIN_PASSWORD_HASH) return null;
+  try {
+    const account = jwt.verify(token, JWT_SECRET, { audience, algorithms: ['HS256'] });
+    return account.email === ADMIN_EMAIL && account.role === 'superadmin' ? account : null;
+  } catch {
+    return null;
+  }
+}
+
+function requireAdminPage(req, res, next) {
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  const cookie = req.headers.cookie?.split(';').map(part => part.trim())
+    .find(part => part.startsWith(adminPageCookie + '='));
+  const token = cookie?.slice(adminPageCookie.length + 1);
+  if (!verifyAdminToken(token, 'hyper-admin-page')) return res.status(404).type('text').send('Không tìm thấy trang.');
+  next();
+}
+
 function requireAdmin(req, res, next) {
   const authHeader = req.headers['authorization'];
   const token = authHeader && authHeader.split(' ')[1];
@@ -104,16 +128,11 @@ function requireAdmin(req, res, next) {
     return res.status(401).json({ success: false, message: 'Yêu cầu token xác thực quyền quản trị.' });
   }
 
-  jwt.verify(token, JWT_SECRET, { audience: 'hyper-admin', algorithms: ['HS256'] }, (err, decoded) => {
-    if (err || !decoded) {
-      return res.status(403).json({ success: false, message: 'Phiên làm việc quản trị đã hết hạn hoặc không hợp lệ.' });
-    }
-    if (decoded.email !== ADMIN_EMAIL || decoded.role !== 'superadmin') {
-      return res.status(403).json({ success: false, message: 'Từ chối truy cập! Chỉ duy nhất Quản Trị Viên Tối Cao mới được phép thao tác.' });
-    }
-    req.admin = decoded;
-    next();
-  });
+  const account = verifyAdminToken(token, 'hyper-admin');
+  if (!account) return res.status(403).json({ success: false, message: 'Phiên quản trị không hợp lệ hoặc đã hết hạn.' });
+  res.setHeader('Cache-Control', 'private, no-store');
+  req.admin = account;
+  next();
 }
 
 /**
@@ -130,7 +149,10 @@ async function loginAdmin(req, res) {
     return res.status(401).json({ success: false, message: 'Email hoặc mật khẩu không chính xác.' });
   }
   const user = { email: ADMIN_EMAIL, username: 'Quản trị viên', role: 'superadmin', isAdmin: true };
-  const token = jwt.sign(user, JWT_SECRET, { audience: 'hyper-admin', expiresIn: '7d' });
+  const token = jwt.sign(user, JWT_SECRET, { audience: 'hyper-admin', expiresIn: adminSessionSeconds });
+  const pageToken = jwt.sign(user, JWT_SECRET, { audience: 'hyper-admin-page', expiresIn: adminSessionSeconds });
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.cookie(adminPageCookie, pageToken, { ...adminCookieOptions, maxAge: adminSessionSeconds * 1000 });
   await logActivity(req, 'Đăng nhập quản trị thành công', { role: user.role }, null, user.email, user.username);
   return res.json({ success: true, token, user, redirectTo: '/admin' });
 }
@@ -138,6 +160,10 @@ async function loginAdmin(req, res) {
 function registerAdminRoutes(app, { getUsersInMemory, findMemoryUser, getUserPlan } = {}) {
   // 1. Admin Authentication Login
   app.post('/api/admin/login', loginAdmin);
+  app.post('/api/admin/logout', requireAdmin, (_req, res) => {
+    res.clearCookie(adminPageCookie, adminCookieOptions);
+    res.sendStatus(204);
+  });
 
   // 2. Admin Check Token / Profile
   app.get('/api/admin/me', requireAdmin, (req, res) => {
@@ -498,6 +524,7 @@ module.exports = {
   logActivity,
   registerAdminRoutes,
   requireAdmin,
+  requireAdminPage,
   isConfiguredAdminEmail,
   loginAdmin,
   parseUserAgent

@@ -12,10 +12,39 @@ function servePolicyPages(server) {
   });
 }
 
+function guardAdminPages(server) {
+  server.middlewares.use(async (req, res, next) => {
+    let requestPath;
+    try {
+      requestPath = decodeURIComponent(req.url.split('?')[0]).replace(/\\/g, '/');
+    } catch {
+      return next();
+    }
+    if (!/^\/+admin(?:\/|$)/i.test(requestPath)) return next();
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    if (req.headers.cookie && ['GET', 'HEAD'].includes(req.method)) {
+      try {
+        const check = await fetch('http://127.0.0.1:5050/admin/__access', {
+          headers: { cookie: req.headers.cookie },
+          signal: AbortSignal.timeout(2000)
+        });
+        if (check.status === 204) return next();
+      } catch {
+        // An unavailable backend cannot authorize an admin page.
+      }
+    }
+    res.statusCode = 404;
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.end('Không tìm thấy trang.');
+  });
+}
+
 export default defineConfig({
   plugins: [
     react(),
-    { name: 'policy-pages', configureServer: servePolicyPages, configurePreviewServer: servePolicyPages }
+    { name: 'policy-pages', configureServer: servePolicyPages, configurePreviewServer: servePolicyPages },
+    { name: 'admin-page-access', configureServer: guardAdminPages, configurePreviewServer: guardAdminPages }
   ],
   define: {
     __APP_VERSION__: JSON.stringify('1.3'),

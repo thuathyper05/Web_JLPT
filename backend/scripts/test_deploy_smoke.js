@@ -84,7 +84,9 @@ test('isolated deployment smoke test', { timeout: 30000 }, async t => {
   })();
   assert.ok(ready, output);
 
-  const admin = (await request('/admin/login', { method: 'POST', body: { email: adminEmail, password: adminPassword } })).body.token;
+  const adminLogin = await request('/admin/login', { method: 'POST', body: { email: adminEmail, password: adminPassword } });
+  const admin = adminLogin.body.token;
+  const adminCookie = adminLogin.headers.get('set-cookie').split(';')[0];
   const customer = jwt.sign({ id: 501, email: 'customer@example.test' }, secret);
   const otherCustomer = jwt.sign({ id: 502, email: 'other@example.test' }, secret);
   const collection = '/admin/billing/coupons';
@@ -124,6 +126,26 @@ test('isolated deployment smoke test', { timeout: 30000 }, async t => {
     }
     assert.equal((await fetch(base + '/forum/article')).status, 410);
     assert.doesNotMatch(await (await fetch(base + '/sitemap.xml')).text(), /forum/);
+  });
+  await t.test('admin document requires its own HttpOnly session cookie', async () => {
+    const base = 'http://127.0.0.1:' + port;
+    const attributes = adminLogin.headers.get('set-cookie');
+    assert.match(attributes, /Path=\/admin;/i);
+    assert.match(attributes, /HttpOnly/i);
+    assert.match(attributes, /SameSite=Strict/i);
+    assert.match(attributes, /Secure/i);
+    for (const route of ['/admin', '/admin/users', '/ADMIN', '/%61dmin']) {
+      const response = await fetch(base + route);
+      assert.equal(response.status, 404);
+      assert.match(response.headers.get('cache-control'), /no-store/);
+      assert.doesNotMatch(await response.text(), /<script|<form/i);
+    }
+    assert.equal((await fetch(base + '/admin', { headers: { Authorization: 'Bearer ' + customer } })).status, 404);
+    assert.equal((await fetch(base + '/admin/__access', { headers: { cookie: 'hyper_admin_page=' + admin } })).status, 404);
+    assert.equal((await fetch(base + '/admin/__access', { headers: { cookie: adminCookie } })).status, 204);
+    await request('/admin/me', { token: adminCookie.split('=')[1], status: 403 });
+    const logout = await request('/admin/logout', { token: admin, method: 'POST', status: 204 });
+    assert.match(logout.headers.get('set-cookie'), /hyper_admin_page=;.*Expires=/i);
   });
   await t.test('AI safety, grounded fallback, and concurrent analysis quota', async () => {
     await request('/ready', { status: 503 });

@@ -174,6 +174,7 @@ export default function AuthModal() {
         const res = await authService.login({ email, password });
         if (res.data?.success && res.data.redirectTo === '/admin' && res.data.user?.isAdmin) {
           sessionStorage.setItem('hyper_admin_token', res.data.token);
+          sessionStorage.setItem('hyper_admin_user', JSON.stringify(res.data.user));
           window.location.assign('/admin');
           return;
         }

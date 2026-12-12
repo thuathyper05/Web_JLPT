@@ -17,7 +17,7 @@ const { withProgressTransaction, mergeVocabularyProgress } = require('./services
 let activeAiRequests = 0;
 const { registerResourceRoutes, registerExamRoutes } = require('./services/resourceService');
 const { registerAnnouncementRoutes } = require('./services/announcementService');
-const { logActivity, registerAdminRoutes, requireAdmin, isConfiguredAdminEmail, loginAdmin } = require('./services/adminService');
+const { logActivity, registerAdminRoutes, requireAdmin, requireAdminPage, isConfiguredAdminEmail, loginAdmin } = require('./services/adminService');
 
 const app = express();
 app.disable('x-powered-by');
@@ -2438,6 +2438,22 @@ app.use('/api', (error, req, res, next) => {
 
 // ── Production Frontend Serving (Unified Full-Stack Deployment on Render) ──
 const distPath = path.join(__dirname, '../frontend/dist');
+app.use((req, res, next) => {
+  let requestPath;
+  try {
+    requestPath = decodeURIComponent(req.path).replace(/\\/g, '/');
+  } catch {
+    return next();
+  }
+  if (!/^\/+admin(?:\/|$)/i.test(requestPath)) return next();
+  return requireAdminPage(req, res, () => {
+    if (requestPath === '/admin/__access') return res.status(204).end();
+    if (req.method !== 'GET' && req.method !== 'HEAD') return res.status(404).end();
+    const entry = path.join(distPath, 'index.html');
+    if (!fs.existsSync(entry)) return res.status(404).type('text').send('Không tìm thấy trang.');
+    return res.sendFile(entry, { cacheControl: false });
+  });
+});
 if (fs.existsSync(distPath)) {
   console.log(`[Static Serving] Serving compiled frontend from ${distPath}`);
   app.use(express.static(distPath));

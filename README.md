@@ -34,3 +34,7 @@ Mở pull request với mô tả thay đổi và kết quả kiểm tra. Với b
 ## Email đặt lại mật khẩu
 
 Trên Render Free, đặt `RESEND_API_KEY` và `OTP_FROM_EMAIL` trong biến môi trường của dịch vụ. Dùng địa chỉ người gửi thuộc tên miền đã xác minh trong Resend. Trên máy chủ có hỗ trợ SMTP, có thể cấu hình `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` và địa chỉ người gửi tương ứng. Mẫu cấu hình trong `.env.example` chỉ liệt kê tên biến.
+
+## Đăng nhập quản trị
+
+Mở mục Tài khoản trên trang chính và đăng nhập bằng tài khoản quản trị đã cấu hình trên máy chủ. Website sẽ chuyển đến `/admin` sau khi xác thực. Truy cập trực tiếp khi chưa có phiên hợp lệ sẽ nhận HTTP 404. Phiên quản trị hết hạn sau hai giờ.

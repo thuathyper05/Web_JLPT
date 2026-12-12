@@ -38,6 +38,7 @@ const GamesPage = lazy(() => import('./pages/GamesPage'));
 export default function App() {
   const { activeTab, pageLoading, loadingMessage, sidebarCollapsed, toggleSidebarCollapse } = useApp();
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [adminAccess, setAdminAccess] = useState('checking');
 
   // Dedicated Independent Admin Portal Routing
   const [isAdminPath, setIsAdminPath] = useState(function () {
@@ -66,7 +67,31 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isAdminPath) return;
+    const controller = new AbortController();
+    const token = window.location.hash.startsWith('#/admin') && !/^\/admin(?:\/|$)/.test(window.location.pathname)
+      ? null : sessionStorage.getItem('hyper_admin_token');
+    setAdminAccess('checking');
+    if (!token) {
+      setAdminAccess('denied');
+      return;
+    }
+    fetch('/api/admin/me', {
+      headers: { Authorization: 'Bearer ' + token },
+      cache: 'no-store',
+      signal: controller.signal
+    }).then(response => {
+      if (!controller.signal.aborted) setAdminAccess(response.ok ? 'allowed' : 'denied');
+    }).catch(() => {
+      if (!controller.signal.aborted) setAdminAccess('denied');
+    });
+    return () => controller.abort();
+  }, [isAdminPath]);
+
   if (isAdminPath) {
+    if (adminAccess === 'checking') return <p role="status">Đang tải.</p>;
+    if (adminAccess !== 'allowed') return <main><h1>Không tìm thấy trang.</h1><a href="/">Về trang chủ</a></main>;
     return <Suspense fallback={<SignatureLoader message="Đang tải trang quản trị" />}><AdminPage /></Suspense>;
   }
 

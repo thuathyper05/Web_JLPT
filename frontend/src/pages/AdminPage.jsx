@@ -16,7 +16,6 @@ import {
   Bell,
   MessageSquare,
   Server,
-  Lock,
   Trash2,
   Search,
   RefreshCw,
@@ -36,28 +35,21 @@ import {
   Cpu,
   Zap,
   ChevronRight,
-  Eye,
   X
 } from 'lucide-react';
 import { sounds } from '../services/sounds';
 
 export default function AdminPage() {
-  const [adminToken, setAdminToken] = useState(() => {
-    return sessionStorage.getItem('hyper_admin_token') || localStorage.getItem('hyper_admin_token') || '';
+  const [adminToken] = useState(() => {
+    return sessionStorage.getItem('hyper_admin_token') || '';
   });
-  const [adminUser, setAdminUser] = useState(() => {
+  const [adminUser] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem('hyper_admin_user') || 'null');
     } catch {
       return null;
     }
   });
-
-  // Login form state
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginLoading, setLoginLoading] = useState(false);
-  const [loginError, setLoginError] = useState('');
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'users' | 'logs' | 'notifications' | 'feedbacks'
@@ -94,47 +86,17 @@ export default function AdminPage() {
   };
 
   // ── 1. ADMIN AUTHENTICATION ──
-  const handleAdminLogin = async (e) => {
-    e.preventDefault();
-    setLoginError('');
-    setLoginLoading(true);
-
-    try {
-      const res = await fetch('/api/admin/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: loginEmail.trim(),
-          password: loginPassword
-        })
-      });
-      const data = await res.json();
-
-      if (res.ok && data.success && data.token) {
-        sounds.playLevelUp();
-        sessionStorage.setItem('hyper_admin_token', data.token);
-        sessionStorage.setItem('hyper_admin_user', JSON.stringify(data.user));
-        setAdminToken(data.token);
-        setAdminUser(data.user);
-        showAlert('Đăng nhập Quản Trị Viên Tối Cao thành công!', 'success');
-      } else {
-        sounds.playIncorrect();
-        setLoginError(data.message || 'Tài khoản hoặc mật khẩu không chính xác.');
-      }
-    } catch (err) {
-      setLoginError('Lỗi kết nối máy chủ quản trị.');
-    } finally {
-      setLoginLoading(false);
-    }
-  };
-
-  const handleAdminLogout = () => {
+  const handleAdminLogout = async () => {
     sounds.playFlip();
     sessionStorage.removeItem('hyper_admin_token');
     sessionStorage.removeItem('hyper_admin_user');
     localStorage.removeItem('hyper_admin_token');
-    setAdminToken('');
-    setAdminUser(null);
+    await fetch('/api/admin/logout', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + adminToken },
+      signal: AbortSignal.timeout(3000)
+    }).catch(() => {});
+    window.location.replace('/');
   };
 
   // ── 2. FETCH ADMIN DATA ──
@@ -354,106 +316,8 @@ export default function AdminPage() {
     return Array.from(set);
   }, [activityLogs]);
 
-  // ═══════════════════════════════════════════════════════
-  // VIEW 1: HIGH-SECURITY INDEPENDENT LOGIN GATE
-  // ═══════════════════════════════════════════════════════
-  if (!adminToken) {
-    return (
-      <div className="admin-console min-h-screen bg-white text-slate-700 flex flex-col justify-center items-center p-4 selection:bg-pink-600 selection:text-slate-900 relative overflow-hidden">
-        {/* Ambient Dark Neon Glows */}
-        <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-pink-600/15 rounded-full blur-[128px] pointer-events-none" />
-        <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-rose-600/15 rounded-full blur-[128px] pointer-events-none" />
+  if (!adminToken) return null;
 
-        <div className="w-full max-w-md relative z-10 space-y-6">
-          {/* Header Brand */}
-          <div className="text-center space-y-2">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-pink-500/10 border border-pink-500/30 text-pink-700 text-xs font-black uppercase tracking-wider">
-              <Shield className="w-3.5 h-3.5" />
-              <span>Cổng Quản Trị Độc Lập</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              HYPER JP CONTROL CENTER
-            </h1>
-            <p className="text-xs text-slate-700">
-              Khu vực bảo mật tối cao. Chỉ dành riêng cho Quản Trị Viên hệ thống.
-            </p>
-          </div>
-
-          {/* Login Card */}
-          <div className="bg-white backdrop-blur-2xl border border-slate-200 rounded-xl p-6 sm:p-8 shadow-sm space-y-5">
-            {loginError && (
-              <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-700 text-xs font-bold flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                <span>{loginError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleAdminLogin} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
-                  Tài khoản Quản trị viên
-                </label>
-                <div className="relative">
-                  <input
-                    type="email"
-                    value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    required
-                    placeholder="Nhập email quản trị"
-                    className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-600 focus:outline-none focus:border-pink-500 transition-colors font-mono"
-                  />
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
-                  Mật khẩu bảo mật
-                </label>
-                <div className="relative">
-                  <input
-                    type="password"
-                    value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    required
-                    placeholder="Nhập mật khẩu quản trị..."
-                    className="w-full px-4 py-3 rounded-xl bg-white border border-slate-200 text-sm text-slate-900 placeholder:text-slate-600 focus:outline-none focus:border-pink-500 transition-colors"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="w-full py-3.5 rounded-xl bg-rose-700 text-white font-extrabold text-sm shadow-sm flex items-center justify-center gap-2 transition-all active:scale-98 cursor-pointer disabled:opacity-75"
-              >
-                {loginLoading ? (
-                  <>
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Đang xác thực bảo mật...</span>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-4 h-4" />
-                    <span>Đăng Nhập Quản Trị</span>
-                  </>
-                )}
-              </button>
-            </form>
-
-            <div className="pt-2 text-center">
-              <a
-                href="/"
-                className="text-xs text-slate-500 hover:text-slate-700 transition-colors inline-flex items-center gap-1 font-semibold"
-              >
-                <span>Trở về WebApp học tập người dùng</span>
-                <ChevronRight className="w-3.5 h-3.5" />
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   // ═══════════════════════════════════════════════════════
   // VIEW 2: FULL INDEPENDENT EXECUTIVE DASHBOARD
