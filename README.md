@@ -30,3 +30,7 @@ Mở [giao diện tại localhost:5173](http://localhost:5173). Để kiểm tra
 ## Đóng góp và bảo mật
 
 Mở pull request với mô tả thay đổi và kết quả kiểm tra. Với báo cáo bảo mật, xem [chính sách bảo mật](SECURITY.md) để biết cách liên hệ riêng.
+
+## Tên miền triển khai
+
+Tên miền dự kiến của HYPER JP là [hyperofficial.id.vn](https://hyperofficial.id.vn). Trên hosting, đặt `PUBLIC_ORIGIN=https://hyperofficial.id.vn`. Cấu hình kết nối cơ sở dữ liệu và thông tin xác thực qua biến môi trường của hosting.
